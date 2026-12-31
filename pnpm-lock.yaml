@@ -19,8 +19,8 @@ importers:
         specifier: ^3.1197.0
         version: 3.1197.0
       '@hono/zod-openapi':
-        specifier: ^1.7.0
-        version: 1.7.0(hono@5.0.6)(zod@4.6.7)
+        specifier: ^1.7.2
+        version: 1.7.2(hono@5.0.6)(zod@4.6.7)
       '@scalar/hono-api-reference':
         specifier: ^0.12.34
         version: 0.12.34(hono@5.0.6)
@@ -741,15 +741,15 @@ packages:
     resolution: {integrity: sha512-3RQHgEtvL1Frl/d1cSreo7qhJ3Gk1OdNUai/CtZ8G+wYeRQnJih3s9xJ9/kgYekPQRdwgh0HXRPqMlzWGwivIQ==}
     engines: {node: ^20.19.0 || ^22.13.0 || ^23.5.0 || >=24.0.0, npm: '>=10'}
 
-  '@hono/zod-openapi@1.7.0':
-    resolution: {integrity: sha512-D+RiCtLq3mMAgbxBnIggm/e8gXaT3vyN7YWmW2VqCVm9k2VZuFMSHB+5IEQ7CjdUbUzDBXco7LLLvZbTw6HVGg==}
+  '@hono/zod-openapi@1.7.2':
+    resolution: {integrity: sha512-1a+1zbc+QOG+oTqyHcG/WYz62p4nV9AWJgCAfx2m0WgACX1ZzIMztTNVk3LzcwboNF6gjkumwDNbEnfA2jUJ5w==}
     engines: {node: '>=16.0.0'}
     peerDependencies:
       hono: '>=4.13.18'
       zod: ^4.0.0
 
-  '@hono/zod-validator@0.9.2':
-    resolution: {integrity: sha512-ZQYspiuCcxcy3vPEIegrs+8NcSnDzdQYRzJmu/Y8rZJi0DFJX73IYCK8jXp+ulLRZ/R14LwElylyGURaQWGJaw==}
+  '@hono/zod-validator@0.9.3':
+    resolution: {integrity: sha512-QSFMEU++rM9Y8RYI1KWR7kvHEgC/uIRHsVDYijJ8I1VIyCz9H4nv/x6gC05WhYJeJ5340cgbS9HqD/cpxBv13Q==}
     peerDependencies:
       hono: '>=4.11.2'
       zod: ^3.25.0 || ^4.0.0
@@ -4223,15 +4223,15 @@ snapshots:
 
   '@faker-js/faker@10.6.0': {}
 
-  '@hono/zod-openapi@1.7.0(hono@5.0.6)(zod@4.6.7)':
+  '@hono/zod-openapi@1.7.2(hono@5.0.6)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.3.0(zod@4.6.7)
-      '@hono/zod-validator': 0.9.2(hono@5.0.6)(zod@4.6.7)
+      '@hono/zod-validator': 0.9.3(hono@5.0.6)(zod@4.6.7)
       hono: 5.0.6
       openapi3-ts: 4.6.3
       zod: 4.6.7
 
-  '@hono/zod-validator@0.9.2(hono@5.0.6)(zod@4.6.7)':
+  '@hono/zod-validator@0.9.3(hono@5.0.6)(zod@4.6.7)':
     dependencies:
       hono: 5.0.6
       zod: 4.6.7
