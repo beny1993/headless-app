@@ -11,6 +11,7 @@ import {
 } from '@/lib/storage/image-upload';
 import { imageSrc } from '@/lib/storage/image-url';
 import { DRAG_HINT, useDragReorder } from '@/hooks/use-drag-reorder';
+import { useHydrated } from '@/hooks/use-hydrated';
 import { validateImageFile } from '@/features/admin-panel/shared/image-picker';
 
 // The product form's gallery field: up to `MAX_PRODUCT_IMAGES` photos as a grid
@@ -73,6 +74,7 @@ export function ProductImagesField({
   photos: ProductPhoto[];
   onChange: (photos: ProductPhoto[]) => void;
 }) {
+  const hydrated = useHydrated();
   /** One line per file this field refused, cleared by the next pick. */
   const [rejections, setRejections] = useState<string[]>([]);
   // The drag, the arrow keys, focus following the moved handle and the one
@@ -227,6 +229,9 @@ export function ProductImagesField({
               <button
                 type="button"
                 onClick={() => removeAt(index)}
+                // The edit page server-renders its saved photos, and a remove
+                // tapped or keyed before hydration is dropped (useHydrated).
+                disabled={!hydrated}
                 aria-label={`حذف ${photoName(index)}`}
                 data-photo-remove=""
                 // 44px hit area around a 28px visible circle: the target clears
