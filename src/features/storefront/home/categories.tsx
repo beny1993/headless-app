@@ -55,7 +55,7 @@ export function CategoriesSection({
             <ChevronLeft size={14} aria-hidden="true" />
             {content.cta}
           </ContentLink>
-          <h2 className="text-4xl font-black">{content.headline}</h2>
+          <h2 className="text-4xl font-semibold">{content.headline}</h2>
         </div>
 
         {/* Rows are a fixed 10rem, never sized by the tiles: at three columns
@@ -94,7 +94,7 @@ export function CategoriesSection({
                     design's full-tile veil. A fixed band, so a tall tile
                     darkens no more of its photo than a short one. */}
                 <div className="absolute inset-x-0 bottom-0 h-28 bg-linear-to-t from-black/70 via-black/40 to-transparent" />
-                <h3 className="absolute end-4 bottom-4 text-xl font-black text-white">
+                <h3 className="absolute end-4 bottom-4 text-xl font-semibold text-white">
                   {category.title}
                 </h3>
               </Link>

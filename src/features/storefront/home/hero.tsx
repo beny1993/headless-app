@@ -66,7 +66,7 @@ export function HeroSection({
           </div>
 
           <h1
-            className="mb-6 font-black whitespace-pre-line text-white"
+            className="mb-6 font-semibold whitespace-pre-line text-white"
             style={{ fontSize: 'clamp(2.5rem, 6vw, 4.5rem)', lineHeight: 1.2 }}
           >
             {content.headline}

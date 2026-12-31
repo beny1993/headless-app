@@ -20,11 +20,13 @@ import {
   type PaymentMethod,
   type PaymentStatus,
 } from '@/lib/orders/order-status';
+import { orderStage } from '@/lib/orders/order-stage';
 import { databaseReachable, importWithDb } from '@/db/test-db';
 import { OrderFixtures } from '@/db/order-test-fixtures';
 
 const { OrderDao } = await importWithDb(() => import('@/db/dao/OrderDao'));
 const { PaymentDao } = await importWithDb(() => import('@/db/dao/PaymentDao'));
+const { db } = await importWithDb(() => import('@/db'));
 
 const EPOCH = new Date(0);
 
@@ -69,6 +71,50 @@ describe.skipIf(!databaseReachable)('OrderDao admin & reporting reads', () => {
     }
     return order;
   };
+
+  describe('the paid flag', () => {
+    it("is the order stage's paid rule, over every mix of payment attempts", async () => {
+      // The SQL `exists` the list rows and the admin's transition facts carry,
+      // against `orderStage` over the same order's payment rows: one rule.
+      const mixes: PaymentStatus[][] = [
+        [],
+        [PAYMENT_STATUSES.PENDING],
+        [PAYMENT_STATUSES.FAILED],
+        [PAYMENT_STATUSES.FAILED, PAYMENT_STATUSES.PENDING],
+        [PAYMENT_STATUSES.FAILED, PAYMENT_STATUSES.PAID],
+        [PAYMENT_STATUSES.PAID],
+      ];
+      for (const mix of mixes) {
+        const order = await makeOrder({
+          status: ORDER_STATUSES.PROCESSING,
+          method: PAYMENT_METHODS.ZARINPAL,
+        });
+        for (const status of mix) {
+          await PaymentDao.create({
+            orderId: order.id,
+            method: PAYMENT_METHODS.ZARINPAL,
+            status,
+            amount: order.total,
+            authority: `A-${crypto.randomUUID()}`,
+            paidAt: status === PAYMENT_STATUSES.PAID ? new Date() : null,
+          });
+        }
+        const isPaid = orderStage({
+          ...order,
+          payments: mix.map((status) => ({ status })),
+        }).isPaid;
+        const label = mix.join('+') || 'none';
+        const [row] = await OrderDao.listByUser(order.userId);
+        expect(row.isPaid, `list: ${label}`).toBe(isPaid);
+        // The shipping guard's read: a select with no join, the query the
+        // unqualified-column trap would bind wrongly.
+        const facts = await db.transaction((tx) =>
+          OrderDao.lockFacts(tx, order.id),
+        );
+        expect(facts?.isPaid, `facts: ${label}`).toBe(isPaid);
+      }
+    });
+  });
 
   describe('pageForAdmin', () => {
     it('lists orders (not user-scoped), newest first, with item counts and the paid flag', async () => {

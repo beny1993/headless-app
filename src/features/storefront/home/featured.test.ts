@@ -30,7 +30,7 @@ describe('selectFeatured', () => {
   });
 
   it('reads the family’s stock: a sold-out head whose other size is on the shelf still features', () => {
-    // The card greys out on `familyInStock`, so the rule must read the same
+    // The card marks unavailable on `familyInStock`, so the rule must read the same
     // fact — the head's own `stock` would drop a family the card still sells.
     const head = { ...product('family'), stock: 0 };
 

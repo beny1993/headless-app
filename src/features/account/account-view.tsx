@@ -1,5 +1,7 @@
 'use client';
 
+import { OrderNumber } from '@/components/order-number';
+
 // The account page shell: a sidebar of tabs (orders · pets · addresses · profile)
 // over one signed-in customer's data. The server page (../../app/(app)/(store)/account)
 // loads every tab's data owner-scoped and hands it in as props; this component
@@ -25,7 +27,7 @@ import { formatJalali, formatToman, toPersianDigits } from '@/lib/format';
 import type { AddressResponse } from '@/lib/hono/routes/me-addresses';
 import type { OrderSummaryResponse } from '@/lib/hono/routes/me-orders';
 import type { PetResponse } from '@/lib/hono/routes/me-pets';
-import { orderStatusBadge } from '@/lib/orders/order-status-display';
+import { orderStageBadge } from '@/lib/orders/order-status-display';
 import { cn } from '@/lib/utils';
 import { EmptyState } from './account-ui';
 
@@ -134,7 +136,7 @@ function OrdersTab({ orders }: { orders: OrderSummaryResponse[] }) {
       ) : (
         <div className="space-y-3">
           {orders.map((order) => {
-            const status = orderStatusBadge(order.status);
+            const status = orderStageBadge(order);
             return (
               <Link
                 key={order.orderId}
@@ -161,7 +163,7 @@ function OrdersTab({ orders }: { orders: OrderSummaryResponse[] }) {
                   </span>
                   <span className="text-end">
                     <span className="block font-semibold">
-                      سفارش #{toPersianDigits(order.orderNo)}
+                      سفارش <OrderNumber orderNo={order.orderNo} />
                     </span>
                     <span className="text-muted-foreground block text-sm">
                       {formatJalali(new Date(order.createdAt))} ·{' '}

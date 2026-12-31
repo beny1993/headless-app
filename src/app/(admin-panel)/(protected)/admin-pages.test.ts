@@ -55,6 +55,12 @@ vi.mock('@/db/dao/UserDao', () => ({
 vi.mock('@/logic/users/get-admin-user', () => ({
   getAdminUser: mocks.read,
 }));
+vi.mock('@/logic/admin/campaign', () => ({
+  getAdminCampaign: mocks.read,
+}));
+vi.mock('@/db/dao/CampaignDao', () => ({
+  CampaignDao: { pricedProductIds: mocks.read },
+}));
 vi.mock('@/logic/admin/product-insights', () => ({
   loadProductInsights: mocks.read,
 }));
@@ -139,6 +145,11 @@ const pages = [
     './admin-panel/discounts/page.tsx',
     'discounts',
     async () => (await import('./admin-panel/discounts/page')).default(),
+  ],
+  [
+    './admin-panel/campaign/page.tsx',
+    'campaign',
+    async () => (await import('./admin-panel/campaign/page')).default(),
   ],
   [
     './admin-panel/shipping/page.tsx',

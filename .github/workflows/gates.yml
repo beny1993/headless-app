@@ -1,0 +1,59 @@
+# The quality gates every image and every pull request must pass: the full
+# vitest run, database suites included (they need a real Postgres, see
+# CLAUDE.md). E2E stays a local gate, and the Docker build in deploy-image.yml
+# is the build gate. Called by deploy-image.yml on main/develop, and run on its
+# own for pull requests (Dependabot's included: it needs no secrets).
+name: Gates
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request supersedes its running check; a push to
+# main/develop never cancels, so every deployed commit has its own green run.
+concurrency:
+  group: gates-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smokey-shop
+        # Same port as .env.example's URL, so the template works unchanged.
+        ports: ['54323:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d smokey-shop"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      # The local-dev template is the test environment: console SMS, mock
+      # gateway, local storage. Only the secret is minted per run.
+      - run: |
+          cp .env.example .env
+          sed -i "s/^APP_CONFIG_AUTH_SECRET=.*/APP_CONFIG_AUTH_SECRET=$(openssl rand -hex 32)/" .env
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        env:
+          HUSKY: '0'
+      - run: pnpm type-check
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm migration:migrate
+      # The catalog suites read the demo categories (dry-food, hygiene, ...),
+      # which local setup seeds too (CLAUDE.md, Local development).
+      - run: pnpm seed-catalog
+      - run: pnpm test

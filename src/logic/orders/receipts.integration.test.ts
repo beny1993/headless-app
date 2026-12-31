@@ -10,8 +10,7 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { eq, sql } from 'drizzle-orm';
-import { integer, pgSchema } from 'drizzle-orm/pg-core';
+import { eq } from 'drizzle-orm';
 import {
   afterAll,
   afterEach,
@@ -24,7 +23,7 @@ import {
 } from 'vitest';
 import { orders, paymentReceipts } from '@/db/schema/orders';
 import { databaseReachable, importWithDb, testDb } from '@/db/test-db';
-import { OrderFixtures } from '@/db/order-test-fixtures';
+import { holdRowLock, OrderFixtures } from '@/db/order-test-fixtures';
 import {
   ORDER_STATUSES,
   PAYMENT_METHODS,
@@ -53,12 +52,12 @@ const { receiptUploadGate, uploadReceipt, readReceipt } = await importWithDb(
   () => import('@/logic/orders/receipts'),
 );
 const { OrderDao } = await importWithDb(() => import('@/db/dao/OrderDao'));
+const { confirmPayment } = await importWithDb(
+  () => import('@/logic/orders/lifecycle'),
+);
 const { PaymentDao } = await importWithDb(() => import('@/db/dao/PaymentDao'));
 const { ProductDao } = await importWithDb(() => import('@/db/dao/ProductDao'));
 const { ReceiptDao } = await importWithDb(() => import('@/db/dao/ReceiptDao'));
-const { transitionOrder } = await importWithDb(
-  () => import('@/logic/orders/state-machine'),
-);
 const { localDriver } = await import('@/lib/storage/local-driver');
 
 /** A real JPEG header, padded: the bytes are what gets sniffed and stored. */
@@ -85,52 +84,15 @@ afterAll(async () => {
   }
 });
 
-// Postgres's own view of its sessions, for `holdOrderRow` below.
-const pgStatActivity = pgSchema('pg_catalog').table('pg_stat_activity', {
-  pid: integer('pid'),
-});
-
-/**
- * Holds `orderId`'s row until `release()`, so a race between uploads is
- * certain rather than likely: start them, wait until `blockedBehind()` counts
- * them all, let go. It counts only the sessions this holder blocks, never a
- * lock anyone else holds: those with its backend pid among their
- * `pg_blocking_pids`, and those queued behind one of them — two sessions
- * waiting for one row queue on its tuple lock, so the second is blocked by
- * the first, not by the holder.
- */
-const holdOrderRow = async (orderId: string) => {
-  let letGo = () => {};
-  const released = new Promise<void>((resolve) => (letGo = resolve));
-  let holding = () => {};
-  const held = new Promise<void>((resolve) => (holding = resolve));
-  let pid = 0;
-  const done = testDb.transaction(async (tx) => {
-    const { rows } = await tx.execute<{ pid: number }>(
-      sql`select pg_backend_pid() as pid`,
-    );
-    pid = rows[0].pid;
-    await tx
+/** Holds `orderId`'s row (`for update`) until `release()` — see `holdRowLock`. */
+const holdOrderRow = (orderId: string) =>
+  holdRowLock((tx) =>
+    tx
       .select({ id: orders.id })
       .from(orders)
       .where(eq(orders.id, orderId))
-      .for('update');
-    holding();
-    await released;
-  });
-  await held;
-  return {
-    blockedBehind: () =>
-      testDb.$count(
-        pgStatActivity,
-        sql`${pid} = any(pg_blocking_pids(${pgStatActivity.pid})) or exists (select 1 from unnest(pg_blocking_pids(${pgStatActivity.pid})) as blocker(pid) where ${pid} = any(pg_blocking_pids(blocker.pid)))`,
-      ),
-    release: async () => {
-      letGo();
-      await done;
-    },
-  };
-};
+      .for('update'),
+  );
 
 /** The receipt files on disk right now. */
 const storedFiles = async () =>
@@ -259,22 +221,15 @@ describe.skipIf(!databaseReachable)('card-to-card receipts', () => {
       expect(mocks.notify).toHaveBeenCalledWith(order.id);
     });
 
-    it('books nothing at acceptance — the payment flips once the admin ships it', async () => {
+    it('books nothing at acceptance — the payment flips once the admin confirms it', async () => {
       const { order } = await placed();
       await uploadReceipt(order.id, order.userId, jpeg(), 'image/jpeg');
 
       const [before] = await PaymentDao.listByOrder(order.id);
       expect(before.status).toBe(PAYMENT_STATUSES.PENDING);
 
-      // Shipping is the admin's word that the receipt checked out.
-      await testDb.transaction((tx) =>
-        transitionOrder(
-          tx,
-          order.id,
-          ORDER_STATUSES.PROCESSING,
-          ORDER_STATUSES.SHIPPED,
-        ),
-      );
+      // «تأیید پرداخت» is the admin's word that the receipt checked out.
+      expect(await confirmPayment(order.id)).toEqual({ outcome: 'ok' });
       const [after] = await PaymentDao.listByOrder(order.id);
       expect(after.status).toBe(PAYMENT_STATUSES.PAID);
     });

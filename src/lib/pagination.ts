@@ -1,6 +1,6 @@
-// Paging shared by every paged list: the storefront shop and the admin panel's
-// products and orders tables. Client-safe (plain zod, no DB), so pages, server
-// components and tests all read one definition.
+// Paging shared by every paged list: the storefront shop and `/sale`, and the
+// admin panel's products and orders tables. Client-safe (plain zod, no DB), so
+// pages, server components and tests all read one definition.
 import { z } from 'zod';
 
 /** Rows per page in the admin panel's tables. */
@@ -35,4 +35,25 @@ export function pageWindow(
   );
 
   return Array.from({ length: span }, (_, index) => start + index);
+}
+
+/**
+ * One page of a list already held in memory (the `/sale` cards, which are
+ * ordered as a whole before they are paged). A page past the end reads as the
+ * last one, and an empty list as one empty page, so the caller never renders
+ * a page of nothing under a pager that has no way back to it.
+ */
+export function pageOf<T>(
+  items: readonly T[],
+  page: number,
+  size: number,
+): { page: number; totalPages: number; items: T[] } {
+  const totalPages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(Math.max(page, 1), totalPages);
+  const start = (current - 1) * size;
+  return {
+    page: current,
+    totalPages,
+    items: items.slice(start, start + size),
+  };
 }

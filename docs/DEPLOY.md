@@ -12,10 +12,12 @@ steps, so it ports to any Docker host.
 > cheap foreign box (Hetzner/Contabo) reintroduces the Iran-IP block + latency +
 > sanctions-signup problems that got Vercel rejected. Decide before buying.
 
-The image is built by Coolify **on the VPS**, so the production image is the
-VPS's architecture. The locally-verified image (see below) is `linux/arm64` on
-an Apple-Silicon Mac — do **not** push that local image to prod; let Coolify
-build from Git.
+The image is built by **GitHub Actions**, not on the VPS (since 2026-10-27):
+`.github/workflows/deploy-image.yml` builds it for `linux/amd64`, pushes it to
+`ghcr.io/beny1993/smokey-shop`; Coolify only pulls and runs it. A
+`next build` peaks at ~3 GB of RAM; on the VPS it slowed the live shop for every
+deploy and kept the box from shrinking to 4 GB. Setup and rollback: §4. Never
+push an image built on an Apple-Silicon Mac — it is `linux/arm64`.
 
 ---
 
@@ -35,6 +37,8 @@ All runtime configuration is env-only. Names come from the `VARS` enum in
 | `APP_CONFIG_SMSIR_API_KEY`        | when `=smsir`                                 | SMS.ir web-service key, sent as `x-api-key`. A **secret** — Coolify env only, never a build arg.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `APP_CONFIG_SMSIR_TEMPLATE_ID`    | when `=smsir`                                 | Numeric id of the SMS.ir panel template the code is substituted into. Its body must contain `#OTP#`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `APP_CONFIG_SMSIR_ORDER_TEMPLATE_ID` | for order alerts                           | Numeric id of the **second** panel template: the new-order SMS every admin with a phone number gets. Its body must contain `#ORDER#`, `#AMOUNT#` and `#METHOD#`; `#AMOUNT#` arrives with its unit (e.g. ۲٬۴۵۰٬۰۰۰ تومان), so don't repeat تومان in the template. Read only on that send — unset, sign-in is unaffected and only the alert fails, into Sentry.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID` | for shopper SMS | Numeric id of the panel template the **shopper** gets when their order is accepted («پرداختی شما تأیید شد»). Its body must contain `#ORDER#`. Unset, that SMS is skipped with one warning in the log. |
+| `APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID` | for shopper SMS | Numeric id of the panel template the shopper gets when a post order is handed to the post («تحویل پست داده شد»). Its body must contain `#ORDER#` and `#TRACKING#` (the post's tracking code the admin enters when shipping). Unset, that SMS is skipped with one warning in the log. |
 | `APP_CONFIG_SHOW_OTP_IN_UI`       | on staging                                    | `true` prints the OTP on the login page. **Required on a staging deploy:** outside development the `console` driver logs only _that_ a code was sent, never the code and never the number, so `docker logs` no longer carries it. Anything else is off, and it is ignored unless `APP_CONFIG_SMS_PROVIDER=console`. Never set it on the production app — it is a sign-in bypass.                                                                                                                                                                                                                                                                                 |
 | `APP_CONFIG_MAINTENANCE_MODE`     | no                                            | `true` shows every storefront page as the maintenance screen to everyone but a signed-in admin, who sees the real site. `/login` and `/admin-panel` stay open. Anything else is off. Restart after changing it — no rebuild. Hides the shop, does not lock it: `/api` stays reachable.                                                                                                                                                                                                                                                                                                                                                                           |
 | `APP_CONFIG_ZARINPAL_PROVIDER`    | yes                                           | `mock` (default) simulates the full pay flow with no gateway account. Set to `zarinpal` at the real-gateway flip (see §6).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -46,7 +50,13 @@ All runtime configuration is env-only. Names come from the `VARS` enum in
 
 `NODE_ENV=production` is baked into the runtime image — do not override it.
 
-### Build-time (Coolify: enable the "Build Variable" / build-time toggle)
+### Build-time (GitHub environment variables, not Coolify)
+
+These are inlined while the image is built, so they live where it is built: as
+**variables** (not secrets — they ship in the public bundle) on the GitHub
+environment `production` (built from `main`) or `staging` (from `develop`),
+under the repo's Settings → Environments. A copy left in Coolify does nothing
+any more; delete it there so nobody edits it expecting an effect.
 
 | Variable                         | Required | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | -------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -122,9 +132,11 @@ On the `local` driver, receipts sit in a `receipts/` folder under
 
 ## 4. Create the app in Coolify
 
-1. New Resource → **Application** → this Git repository, branch `main`.
-2. Build pack: **Dockerfile** (the repo root `Dockerfile`). Coolify auto-detects it.
-3. Set the env vars from §1 (remember the build-time toggle on `NEXT_PUBLIC_APP_URL`).
+1. New Resource → **Application** → **Docker Image** (see "Images built on
+   GitHub" below for converting an existing Dockerfile app instead).
+2. Image `ghcr.io/beny1993/smokey-shop`, tag `production` (or `staging`). The
+   GitHub workflow sets the exact tag on every deploy.
+3. Set the runtime env vars from §1. The build-time ones go to GitHub (§1).
 4. Attach the Postgres service (§2) and the uploads volume (§3).
 5. Networking: assign the domain, let Coolify issue the Let's Encrypt cert (TLS
    is terminated at Coolify's proxy). The app listens on port **3000** inside the
@@ -147,6 +159,77 @@ On the `local` driver, receipts sit in a `receipts/` folder under
    Both paths are exempt from the `/api/*` rate limiter (`rateLimitGroupFor` in
    `src/lib/hono/middleware/rate-limit.ts`) — a throttled probe would mark the
    container unhealthy and roll a perfectly good deploy back.
+
+### Images built on GitHub (since 2026-10-27)
+
+**The flow.** A push to `main` (or `develop`) runs `deploy-image.yml`:
+
+1. **gates** (`gates.yml`, also run on every pull request): type-check, lint,
+   format check, and the full vitest run against a throwaway Postgres. A red
+   gate stops here; nothing is built or deployed.
+2. **build**: `docker build` of the repo `Dockerfile` on GitHub's runner with
+   that environment's `NEXT_PUBLIC_*` variables, pushed to ghcr.io as
+   `sha-<7 chars>` (immutable) and `production`/`staging` (moving). Docker
+   layers are cached between runs, so an unchanged `pnpm install` is skipped.
+3. **deploy — by hand for now.** When the run is green, press **Deploy** on
+   the Coolify app. Its tag is the moving `production`/`staging`, so Coolify
+   pulls the image just built, starts it (migrations run on start, §5), waits
+   for `/api/ready`, then swaps it in — or rolls back.
+
+   The workflow's own `deploy` job (set the app's tag to the `sha-…`, call
+   Coolify's deploy API) is switched off: Cloudflare's **Bot Fight Mode** on
+   `bendev.ir` answers GitHub's runners with a challenge page (403), and on the
+   free plan no WAF rule can exempt a path from it (checked 2026-10-27).
+   Turning Bot Fight Mode off for `bendev.ir` (Security → Bots) and setting the
+   environment variable `COOLIFY_AUTO_DEPLOY` to `true` switches it on; it
+   also needs the Coolify values in step 1 below.
+
+A newer push cancels a build still running for the same branch; a deploy that
+has started is never cancelled. The workflow can also be run by hand (Actions →
+Deploy image → Run workflow) on `main` or `develop`.
+
+**One-time setup** — per environment, `production` first:
+
+1. **GitHub environment** (repo Settings → Environments → New): `production`,
+   and `staging`. On each, add the §1 build-time **variables**, at least
+   `NEXT_PUBLIC_APP_URL` (the build refuses to run without it), plus
+   and, only for the automatic deploy above, `COOLIFY_APP_UUID` (the app's id,
+   in its Coolify URL), `COOLIFY_URL` (`https://coolify.bendev.ir`, no trailing
+   slash) and the **secret** `COOLIFY_TOKEN` (Coolify → Keys & Tokens → API
+   tokens, with deploy and write permission).
+2. **Run it once** so the package exists: Actions → Deploy image → Run
+   workflow on `main`. The package is private, like the repo.
+3. **Let the VPS pull it.** Create a **classic** GitHub token with only
+   `read:packages` (fine-grained tokens do not cover user-owned packages), then
+   on the VPS, **as root** (the user Coolify connects and pulls as):
+   `docker login ghcr.io -u beny1993`, with that token as the password. That
+   covers both apps. ghcr.io answers from the VPS (measured 2026-09-08, §9).
+4. **Create the image app next to the old one.** An existing app's Build Pack
+   menu does not offer Docker Image, so this is a new resource: New Resource →
+   **Docker Image**, image `ghcr.io/beny1993/smokey-shop`, tag `production` (or
+   `staging`), in the same project and environment as the database. Copy the
+   runtime env vars (not the `NEXT_PUBLIC_*` ones), attach the **same**
+   `/app/uploads` storage (§3), port **3000**, health check **`GET /api/ready`**
+   (§4.6) on host **`127.0.0.1`**, no pre-deployment command (§5). Give it no
+   domain yet. A new app's health check host defaults to `localhost`, which the
+   image's BusyBox `wget` resolves to `::1`; the server listens on IPv4 only, so
+   every check is refused and Coolify rolls a good deploy back.
+5. **Switch over.** Deploy the new app from Coolify and wait until it is
+   healthy (its container migrates nothing new: same image, same database).
+   Then move the domain: remove it from the old app, add it to the new one, and
+   check the site. Stop the old app (keep it a few days as a fallback, then
+   delete it) and turn off its Auto Deploy, or every push still builds on the
+   VPS. From now on a push builds on GitHub, and Deploy in Coolify ships it.
+
+**Rollback.** Every build is also an exact `sha-…` tag, listed under the
+repo's Packages. To go back: Coolify app → Configuration → set the tag to the
+older `sha-…` → Deploy. Set it back to `production` (or `staging`) before the
+next deploy, or Deploy keeps shipping the old one.
+
+**Watch.** The run is under the repo's Actions tab; the deploy itself (pull,
+migrate, health check) is in Coolify's deployment log as before. The build no
+longer runs on the VPS, so the 4 GB / 2-core size has the RAM the build used
+to take (~3 GB) to spare.
 
 ---
 
@@ -372,6 +455,13 @@ and deliberately not baked into the image:
       role who has a phone number then gets one SMS per order, so
       `pnpm create-admin` is what puts someone on that list. Unset, the
       driver still signs people in and only the alert fails, into Sentry.
+- [ ] **Shopper order SMS:** create two more SMS.ir panel templates — one
+      with `#ORDER#` for «پرداختی شما تأیید شد», one with `#ORDER#` and
+      `#TRACKING#` for «تحویل پست داده شد» — and set
+      `APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID` and
+      `APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID`. Each goes to the account
+      that placed the order. Unset, that SMS is skipped and nothing else
+      changes.
 - [ ] **`APP_CONFIG_SHOW_OTP_IN_UI` unset (or `false`) on production.** Staging
       sets it to `true` to read codes off the login page; production must not,
       and the real SMS driver above also disarms it.
@@ -576,8 +666,18 @@ start costing more than the setup does.
 
 ## 8. CI note
 
-There is no CI workflow in the repo today. When one is added, it **must** set
-`APP_CONFIG_DATABASE_URL` and provide a Postgres service, or the DB-backed
-integration suites silently skip (they skip only when the variable is unset; a
-configured-but-down DB fails the run instead — see `CLAUDE.md` › Testing
-standard). CI is the natural home for the seed release step in §5.
+`.github/workflows/gates.yml` runs the gates on every pull request and, called
+from `deploy-image.yml` (§4, "Images built on GitHub"), on every push to `main`
+and `develop`, with a Postgres service and
+`APP_CONFIG_DATABASE_URL` set, so the DB-backed suites run there instead of
+skipping (see `CLAUDE.md` › Testing standard). E2E stays a local gate. CI is the
+natural home for the seed release step in §5.
+
+**Dependency updates.** `.github/dependabot.yml` opens update PRs against
+`develop` every Monday at 06:00 Tehran time: one grouped PR for all minor and
+patch bumps, one PR per major, and one for GitHub Actions. Majors that are
+known and held (Sentry 11, TypeScript 7, `@types/node` past the Node runtime)
+are listed under `ignore` with the reason; remove an entry when its story
+starts. A weekly review run then reads each PR's changelog, runs the gates
+plus E2E, and reports breaking changes in the project thread; nothing is merged
+without Benyamin.

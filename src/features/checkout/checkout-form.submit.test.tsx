@@ -1,11 +1,13 @@
-// Pins the submit state machine — the money-critical wiring no unit test can
-// reach, since it lives between the form's state, the cart store, and the API.
-// Four properties, each verified by reverting its guard and watching this fail:
-//   · a double-submit sends ONE create (double orders = double fulfillment);
-//   · a 422 re-enables the form, surfaces the message, keeps the cart, and the
-//     retry reuses the SAME Idempotency-Key (nothing was created — the retry must
-//     stay idempotent, not mint a fresh key);
-//   · a 2xx clears the local cart and navigates to the result page.
+// Pins what the form sends and shows around a create — the body built from
+// its fields (address, postal code, note, discount code, save-this-address)
+// and where a refusal lands on screen. The submission flow itself — the
+// double-submit guard, the Idempotency-Key, the gateway, the address book's
+// best-effort save — is ./use-checkout-submission.test.ts's. Each property was
+// verified by reverting its guard and watching this fail:
+//   · a 422 re-enables the form, surfaces the message and keeps the cart;
+//   · a field refusal shows on its input, on the step it lives on;
+//   · a 2xx clears the local cart and navigates to the result page, never
+//     bounced to the shop by the cart it just emptied.
 //
 // Mocked at the module edge only: `next/navigation` (router recorder) and
 // `@/lib/api-client` (postData and postForm recorders — the real ApiRequestError
@@ -26,7 +28,7 @@ import {
   type CartLineInput,
 } from '@/features/storefront/cart/cart';
 import { ApiRequestError } from '@/lib/api-client';
-import { API_PATHS } from '@/lib/constant/paths';
+import { API_PATHS, PATHS } from '@/lib/constant/paths';
 
 const { push, replace } = vi.hoisted(() => ({
   push: vi.fn<(href: string) => void>(),
@@ -56,7 +58,10 @@ const CAT_TOY: CartLineInput = {
 };
 
 /** Fills the three steps with valid input and lands on the payment step. */
-function advanceToPayment({ saveAddress = false } = {}) {
+function advanceToPayment({
+  saveAddress = false,
+  postalCode = '1234567890',
+} = {}) {
   fireEvent.change(screen.getByLabelText('نام و نام خانوادگی گیرنده'), {
     target: { value: 'سارا محمدی' },
   });
@@ -72,8 +77,8 @@ function advanceToPayment({ saveAddress = false } = {}) {
   fireEvent.change(screen.getByLabelText('آدرس کامل'), {
     target: { value: 'خیابان آزمایشی، کوچه دوم، پلاک ۱۲' },
   });
-  fireEvent.change(screen.getByLabelText('کد پستی'), {
-    target: { value: '1234567890' },
+  fireEvent.change(screen.getByLabelText('کد پستی (اختیاری)'), {
+    target: { value: postalCode },
   });
   if (saveAddress) {
     fireEvent.click(screen.getByLabelText(/این آدرس را در حساب کاربری‌ام/));
@@ -123,15 +128,17 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearCart();
+  window.sessionStorage.clear();
   push.mockReset();
   replace.mockReset();
   postData.mockReset();
   postForm.mockReset();
 });
 
-describe('the checkout submit state machine', () => {
+describe('the checkout form submitting', () => {
   it('sends exactly one create when the button is double-clicked', async () => {
-    // A create that never settles, so the form stays "submitting" across clicks.
+    // A create that never settles, so the form stays "submitting" across
+    // clicks. The guard is the hook's; this pins that the button reaches it.
     postData.mockReturnValue(new Promise(() => undefined));
     advanceToPayment();
 
@@ -144,7 +151,37 @@ describe('the checkout submit state machine', () => {
     expect(postData).toHaveBeenCalledTimes(1);
   });
 
-  it('re-enables the form on a 422, shows the message, keeps the cart, and reuses the key on retry', async () => {
+  it('builds the same body after a reload, so a lost answer is resent with its key', async () => {
+    // The key is the body's (`checkout-key.ts`): a form that built a
+    // different body for the same checkout on each mount would send a lost
+    // create again under a new key, and place a second order.
+    postData.mockRejectedValue(new TypeError('Failed to fetch'));
+    advanceToPayment();
+    await act(async () => {
+      fireEvent.click(submitButton());
+    });
+
+    cleanup(); // the shopper reloads; the cart is still there
+    render(
+      <CheckoutForm
+        rates={RATES}
+        defaultName=""
+        defaultPhone=""
+        payment={DEFAULT_CONTENT['checkout.payment']}
+      />,
+    );
+    advanceToPayment();
+    await act(async () => {
+      fireEvent.click(submitButton());
+    });
+
+    const [lost, resent] = postData.mock.calls;
+    expect(resent[1]).toEqual(lost[1]);
+    expect(lost[2]['Idempotency-Key']).toBeTruthy();
+    expect(resent[2]['Idempotency-Key']).toBe(lost[2]['Idempotency-Key']);
+  });
+
+  it('re-enables the form on a 422, shows the message and keeps the cart', async () => {
     postData.mockRejectedValue(
       new ApiRequestError(422, 'ورودی نامعتبر', [
         'items.0: موجودی «اسباب‌بازی گربه» کافی نیست.',
@@ -163,39 +200,6 @@ describe('the checkout submit state machine', () => {
     // …the button is enabled again (no order was created)…
     expect(submitButton().disabled).toBe(false);
     // …and the cart is untouched.
-    expect(getCart()).toHaveLength(1);
-
-    // Retry: the second create carries the SAME Idempotency-Key.
-    await act(async () => {
-      fireEvent.click(submitButton());
-    });
-    expect(postData).toHaveBeenCalledTimes(2);
-    const firstKey = postData.mock.calls[0][2]['Idempotency-Key'];
-    const secondKey = postData.mock.calls[1][2]['Idempotency-Key'];
-    expect(firstKey).toBeTruthy();
-    expect(secondKey).toBe(firstKey);
-  });
-
-  it('shows a paymentMethod 422 in the alert — those radios have no error slot', async () => {
-    // Where createOrder's two per-user caps land. `paymentMethod` is a field
-    // path, so it parses as a field error — but nothing renders one, so without
-    // a home in the top-level alert the shopper sees the button re-enable and
-    // nothing else, and simply presses it again.
-    postData.mockRejectedValue(
-      new ApiRequestError(422, 'ورودی نامعتبر', [
-        'paymentMethod: تعداد سفارش‌های شما در یک ساعت گذشته بیش از حد مجاز است؛ لطفاً بعداً دوباره تلاش کنید.',
-      ]),
-    );
-    advanceToPayment();
-
-    await act(async () => {
-      fireEvent.click(submitButton());
-    });
-
-    expect(screen.getByRole('alert').textContent).toContain(
-      'یک ساعت گذشته بیش از حد مجاز است',
-    );
-    expect(submitButton().disabled).toBe(false);
     expect(getCart()).toHaveLength(1);
   });
 
@@ -256,64 +260,6 @@ describe('the checkout submit state machine', () => {
     // guard keeps the empty-cart redirect off while we are navigating to the
     // result. (Revert the `status === 'idle'` guard and this fails.)
     expect(replace).not.toHaveBeenCalled();
-  });
-
-  it('lands on the result page when the Zarinpal request fails after the order is created', async () => {
-    // The checkout create succeeds (order exists, pending_payment) but starting
-    // the gateway fails — the shopper must not be stranded on a cleared cart.
-    postData
-      .mockResolvedValueOnce({
-        orderId: 'order-777',
-        orderNo: 10_047,
-        status: 'pending_payment',
-        subtotal: 370_000,
-        shippingFee: 40_000,
-        discount: 0,
-        total: 410_000,
-      })
-      .mockRejectedValueOnce(new ApiRequestError(500, 'خطای درگاه'));
-    advanceToPayment();
-    // Zarinpal is the default method — leave it selected.
-
-    await act(async () => {
-      fireEvent.click(submitButton());
-    });
-
-    expect(getCart()).toHaveLength(0); // cleared on the checkout 2xx
-    expect(postData).toHaveBeenCalledTimes(2);
-    expect(postData.mock.calls[1][0]).toBe(API_PATHS.PAYMENT_REQUEST);
-    expect(postData.mock.calls[1][1]).toEqual({ orderId: 'order-777' });
-    expect(push).toHaveBeenCalledWith('/checkout/result/order-777');
-  });
-
-  it('redirects to the Zarinpal gateway on a successful payment request', async () => {
-    const assign = vi
-      .spyOn(window.location, 'assign')
-      .mockImplementation(() => undefined);
-    postData
-      .mockResolvedValueOnce({
-        orderId: 'order-888',
-        orderNo: 10_048,
-        status: 'pending_payment',
-        subtotal: 100_000,
-        shippingFee: 40_000,
-        discount: 0,
-        total: 140_000,
-      })
-      .mockResolvedValueOnce({
-        redirectUrl: 'https://gateway.example/pay/abc',
-      });
-    advanceToPayment();
-
-    await act(async () => {
-      fireEvent.click(submitButton());
-    });
-
-    expect(getCart()).toHaveLength(0);
-    expect(postData.mock.calls[1][0]).toBe(API_PATHS.PAYMENT_REQUEST);
-    expect(assign).toHaveBeenCalledWith('https://gateway.example/pay/abc');
-    expect(push).not.toHaveBeenCalled(); // went to the gateway, not the result
-    assign.mockRestore();
   });
 
   it('redirects an empty cart to the shop', () => {
@@ -392,34 +338,6 @@ describe('the checkout submit state machine', () => {
     });
     // …and the shopper still lands on the result page.
     expect(push).toHaveBeenCalledWith('/checkout/result/order-555');
-  });
-
-  it('never lets a failed address save block or fail the redirect', async () => {
-    // The order is created (COD), but the best-effort save is rejected (e.g. the
-    // per-user cap). The redirect must happen anyway. Revert the try/catch around
-    // the save and this throws out of submit, leaving `push` uncalled.
-    postData
-      .mockResolvedValueOnce({
-        orderId: 'order-556',
-        orderNo: 10_051,
-        status: 'awaiting_receipt',
-        subtotal: 370_000,
-        shippingFee: 40_000,
-        discount: 0,
-        total: 410_000,
-      })
-      .mockRejectedValueOnce(
-        new ApiRequestError(422, 'به سقف تعداد آدرس‌ها رسیده‌ای.'),
-      );
-    advanceToPayment({ saveAddress: true });
-    await payCardToCard();
-
-    await act(async () => {
-      fireEvent.click(submitButton());
-    });
-
-    expect(getCart()).toHaveLength(0); // order succeeded, cart cleared
-    expect(push).toHaveBeenCalledWith('/checkout/result/order-556');
   });
 
   it('applies a code from the server preview and sends discountCode in the create body', async () => {
@@ -547,8 +465,54 @@ describe('the checkout submit state machine', () => {
     expect(screen.getByRole('alert').textContent).toBe(
       'ممکن است سفارش ثبت شده باشد؛ پیش از تلاش دوباره، «سفارش‌های من» را ببین.',
     );
+    expect(
+      screen.getByRole('link', { name: 'سفارش‌های من' }).getAttribute('href'),
+    ).toBe(PATHS.ACCOUNT);
     expect(submitButton().disabled).toBe(false);
     expect(getCart()).toHaveLength(1); // nothing created, cart kept
+  });
+});
+
+describe('the optional postal code', () => {
+  const createAddress = () =>
+    (postData.mock.calls[0][1] as { address: Record<string, unknown> }).address;
+
+  it.each([
+    ['left empty', ''],
+    ['only spaces', '   '],
+  ])(
+    'places the order with it %s, sending no postalCode key',
+    async (_label, postalCode) => {
+      postData.mockReturnValue(new Promise(() => undefined));
+      advanceToPayment({ postalCode });
+
+      // Past the address step, with nothing flagged on the field.
+      expect(screen.queryByText('کد پستی باید ۱۰ رقم باشد.')).toBeNull();
+      await act(async () => {
+        fireEvent.click(submitButton());
+      });
+
+      expect(postData).toHaveBeenCalledTimes(1);
+      expect('postalCode' in createAddress()).toBe(false);
+    },
+  );
+
+  it('sends a typed code as ASCII digits, separators dropped', async () => {
+    postData.mockReturnValue(new Promise(() => undefined));
+    advanceToPayment({ postalCode: '۱۲۳۴۵-۶۷۸۹۰' });
+
+    await act(async () => {
+      fireEvent.click(submitButton());
+    });
+
+    expect(createAddress().postalCode).toBe('1234567890');
+  });
+
+  it('still holds the address step on a code that is not ten digits', () => {
+    advanceToPayment({ postalCode: '12345' });
+
+    expect(screen.getByText('کد پستی باید ۱۰ رقم باشد.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /ثبت سفارش/ })).toBeNull();
   });
 });
 

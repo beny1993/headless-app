@@ -48,18 +48,22 @@ const DETAIL: AdminUserDetail = {
       orderNo: 102,
       status: ORDER_STATUSES.CANCELLED,
       paymentMethod: PAYMENT_METHODS.COD,
+      deliveryMethod: 'post',
       total: 90_000,
       createdAt: new Date('2026-09-10T10:00:00Z'),
       itemCount: 1,
+      isPaid: false,
     },
     {
       id: '00000000-0000-4000-8000-000000000101',
       orderNo: 101,
       status: ORDER_STATUSES.PAID,
       paymentMethod: PAYMENT_METHODS.ZARINPAL,
+      deliveryMethod: 'post',
       total: 250_000,
       createdAt: CREATED,
       itemCount: 2,
+      isPaid: false,
     },
   ],
   addresses: [
@@ -220,6 +224,19 @@ describe('admin user detail: the lists', () => {
     ]) {
       expect(within(card).getByText(text)).toBeTruthy();
     }
+  });
+
+  it('leaves out the postal-code line of an address saved without one', async () => {
+    getAdminUser.mockResolvedValue({
+      ...DETAIL,
+      addresses: [{ ...DETAIL.addresses[0], postalCode: null }],
+    });
+
+    await renderPage(ID);
+
+    const card = section('آدرس‌ها');
+    expect(within(card).getByText('خیابان امیرکبیر، پلاک ۷')).toBeTruthy();
+    expect(within(card).queryByText(/کد پستی/)).toBeNull();
   });
 
   it('shows each pet by its emoji and facts, never a photo', async () => {

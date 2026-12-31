@@ -8,7 +8,9 @@
 // (product←order_item, category←product, user←order), so rows must be removed
 // orders-first — deleting an order cascades its items and payments, which frees
 // the products, which frees the categories.
-import { inArray } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
+import { integer, pgSchema } from 'drizzle-orm/pg-core';
+import type { Tx } from '@/db';
 import { users, type User } from '@/db/schema/auth';
 import {
   categories,
@@ -146,3 +148,47 @@ export class OrderFixtures {
     }
   }
 }
+
+// Postgres's own view of its sessions, for `holdRowLock` below.
+const pgStatActivity = pgSchema('pg_catalog').table('pg_stat_activity', {
+  pid: integer('pid'),
+});
+
+/**
+ * Runs `work` in a transaction and keeps it open until `release()`, so
+ * whatever locks `work` took are held while the test starts its rivals: a
+ * race made certain rather than likely. `blockedBehind()` counts only the
+ * sessions this holder blocks, never a lock anyone else holds: those with its
+ * backend pid among their `pg_blocking_pids`, and those queued behind one of
+ * them — two sessions waiting for one row queue on its tuple lock, so the
+ * second is blocked by the first, not by the holder.
+ */
+export const holdRowLock = async (work: (tx: Tx) => Promise<unknown>) => {
+  let letGo = () => {};
+  const released = new Promise<void>((resolve) => (letGo = resolve));
+  let holding = () => {};
+  const held = new Promise<void>((resolve) => (holding = resolve));
+  let pid = 0;
+  const done = testDb.transaction(async (tx) => {
+    const { rows } = await tx.execute<{ pid: number }>(
+      sql`select pg_backend_pid() as pid`,
+    );
+    pid = rows[0].pid;
+    await work(tx);
+    holding();
+    await released;
+  });
+  // A `work` that throws never holds: surface its error rather than hang.
+  await Promise.race([held, done]);
+  return {
+    blockedBehind: () =>
+      testDb.$count(
+        pgStatActivity,
+        sql`${pid} = any(pg_blocking_pids(${pgStatActivity.pid})) or exists (select 1 from unnest(pg_blocking_pids(${pgStatActivity.pid})) as blocker(pid) where ${pid} = any(pg_blocking_pids(blocker.pid)))`,
+      ),
+    release: async () => {
+      letGo();
+      await done;
+    },
+  };
+};

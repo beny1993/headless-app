@@ -127,6 +127,21 @@ export function formatJalali(date: Date): string {
   return jalaliDate.format(date);
 }
 
+const jalaliDayMonth = new Intl.DateTimeFormat(LOCALE, {
+  calendar: 'persian',
+  timeZone: TIME_ZONE,
+  month: 'long',
+  day: 'numeric',
+});
+
+/**
+ * A UTC instant as its Tehran-local Jalali day and month, no year:
+ * `۱۲ آذر`. For a date the reader places without one — a sale ending this week.
+ */
+export function formatJalaliDayMonth(date: Date): string {
+  return jalaliDayMonth.format(date);
+}
+
 // The date and the Tehran wall clock, 24-hour (`h23`, so midnight reads ۰۰,
 // never ۲۴) with two-digit hours.
 const jalaliDateTime = new Intl.DateTimeFormat(LOCALE, {

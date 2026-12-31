@@ -67,6 +67,7 @@ it('submits the observed inventory when editing a product', async () => {
     brand: null,
     description: null,
     benefit: null,
+    alternateNames: null,
     price: 100_000,
     oldPrice: null,
     stock: 5,
@@ -99,6 +100,9 @@ it('submits the observed inventory when editing a product', async () => {
         title: 'عنوان تازه',
         stock: 5,
         expectedStock: 5,
+        // The price pair as opened: an unchanged one is not written back.
+        expectedPrice: 100_000,
+        expectedOldPrice: null,
       }),
     ),
   );
@@ -124,6 +128,7 @@ const EDIT_PRODUCT: ProductFormInitial = {
   brand: null,
   description: null,
   benefit: null,
+  alternateNames: null,
   price: 100_000,
   oldPrice: null,
   stock: 5,

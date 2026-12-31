@@ -3,6 +3,7 @@
 // show a price, stock, shipping and returns from.
 import type { Metadata } from 'next';
 import type { Product, ProductImage } from '@/db/schema/catalog';
+import { splitAlternateNames } from '@/lib/catalog/alternate-names';
 import { PET_TYPES, type PetType } from '@/lib/catalog/product-query';
 import { displayTitle } from '@/lib/catalog/variant';
 import { productPath } from '@/lib/constant/paths';
@@ -28,6 +29,7 @@ export type ProductForSeo = Pick<
   | 'petTypes'
   | 'description'
   | 'benefit'
+  | 'alternateNames'
   | 'price'
   | 'stock'
 > & { images: Pick<ProductImage, 'objectKey'>[] };
@@ -177,10 +179,13 @@ const RETURN_POLICY = {
  * the product lacks is left out rather than sent as `null`.
  */
 export function productJsonLd(product: ProductForSeo, shippingFees: number[]) {
+  const alternateNames = splitAlternateNames(product.alternateNames);
   return {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: displayTitle(product),
+    // The other spellings and names a shopper may search it by.
+    ...(alternateNames.length > 0 && { alternateName: alternateNames }),
     ...(product.images.length > 0 && { image: product.images.map(photoUrl) }),
     description: productDescription(product),
     sku: product.sku,

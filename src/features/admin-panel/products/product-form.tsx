@@ -59,6 +59,7 @@ export type ProductFormInitial = {
   brand: string | null;
   description: string | null;
   benefit: string | null;
+  alternateNames: string | null;
   price: number;
   oldPrice: number | null;
   stock: number;
@@ -162,6 +163,7 @@ export function ProductForm({
   product,
   variantHeads = [],
   hasMembers = false,
+  onSale = false,
 }: {
   categories: CategoryOption[];
   product?: ProductFormInitial;
@@ -169,6 +171,11 @@ export function ProductForm({
   variantHeads?: VariantHeadOption[];
   /** True when this product already has members, so it cannot become one. */
   hasMembers?: boolean;
+  /**
+   * The sale campaign has priced this product: its price belongs to the
+   * campaign page until it leaves (the API refuses an edit here anyway).
+   */
+  onSale?: boolean;
 }) {
   const router = useRouter();
   const isEdit = Boolean(product);
@@ -180,6 +187,7 @@ export function ProductForm({
     brand: product?.brand ?? '',
     description: product?.description ?? '',
     benefit: product?.benefit ?? '',
+    alternateNames: product?.alternateNames ?? '',
     price: product ? String(product.price) : '',
     oldPrice: product?.oldPrice != null ? String(product.oldPrice) : '',
     stock: product ? String(product.stock) : '',
@@ -297,6 +305,7 @@ export function ProductForm({
     brand: form.brand,
     description: form.description,
     benefit: form.benefit,
+    alternateNames: form.alternateNames,
     price: numeric(form.price),
     oldPrice: parseDigits(form.oldPrice) ?? null,
     stock: numeric(form.stock),
@@ -318,6 +327,8 @@ export function ProductForm({
       ? productUpdateInputSchema.safeParse({
           ...buildBody(),
           expectedStock: product.stock,
+          expectedPrice: product.price,
+          expectedOldPrice: product.oldPrice,
         })
       : productInputSchema.safeParse(buildBody());
     if (!parsed.success) {
@@ -756,6 +767,21 @@ export function ProductForm({
         </FieldShell>
 
         <FieldShell
+          id={fid('alternateNames')}
+          label="نام‌های دیگر"
+          hint="املاهای دیگری که مشتری جست‌وجو می‌کند، با ویرگول جدا کن؛ در جست‌وجوی فروشگاه و گوگل دیده می‌شوند"
+          error={fieldErrors.alternateNames}
+        >
+          <input
+            id={fid('alternateNames')}
+            value={form.alternateNames}
+            onChange={(e) => update('alternateNames', e.target.value)}
+            placeholder="بیوفلین، BioFeline Relax"
+            className={controlClass(Boolean(fieldErrors.alternateNames))}
+          />
+        </FieldShell>
+
+        <FieldShell
           id={fid('description')}
           label="توضیحات"
           error={fieldErrors.description}
@@ -773,13 +799,18 @@ export function ProductForm({
           <FieldShell
             id={fid('price')}
             label="قیمت (تومان)"
-            hint={money(form.price) ?? 'عدد صحیح، با جداکننده یا بدون آن'}
+            hint={
+              onSale
+                ? 'در کمپین حراج؛ قیمت را از صفحهٔ «کمپین حراج» تغییر بده.'
+                : (money(form.price) ?? 'عدد صحیح، با جداکننده یا بدون آن')
+            }
             error={fieldErrors.price}
           >
             <input
               id={fid('price')}
               inputMode="numeric"
               dir="ltr"
+              readOnly={onSale}
               value={form.price}
               onChange={(e) => update('price', e.target.value)}
               className={controlClass(Boolean(fieldErrors.price))}
@@ -795,6 +826,7 @@ export function ProductForm({
               id={fid('oldPrice')}
               inputMode="numeric"
               dir="ltr"
+              readOnly={onSale}
               value={form.oldPrice}
               onChange={(e) => update('oldPrice', e.target.value)}
               className={controlClass(Boolean(fieldErrors.oldPrice))}

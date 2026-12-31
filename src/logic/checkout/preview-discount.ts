@@ -13,7 +13,10 @@
 import { db } from '@/db';
 import { DiscountCodeDao } from '@/db/dao/DiscountCodeDao';
 import { ProductDao } from '@/db/dao/ProductDao';
-import { computeDiscount } from '@/lib/discount/discount-code';
+import {
+  computeDiscount,
+  discountableSubtotal,
+} from '@/lib/discount/discount-code';
 import { assertDiscountApplicable } from '@/logic/checkout/discount';
 
 /** What the preview returns — both figures server-computed, integer Toman. */
@@ -22,6 +25,11 @@ export type DiscountPreview = {
   subtotal: number;
   /** The discount the code would apply to that subtotal (0 when no code). */
   discount: number;
+  /**
+   * Whether the cart holds a sale-priced line, which a code skips — the
+   * checkout's note says so from this, the server's own reading of the cart.
+   */
+  hasSaleItems: boolean;
 };
 
 /**
@@ -44,15 +52,30 @@ export const previewDiscount = async (input: {
   );
   const byId = new Map(loaded.map((product) => [product.id, product]));
 
-  let subtotal = 0;
-  for (const line of input.items) {
+  const priced = input.items.flatMap((line) => {
     const product = byId.get(line.productId);
-    if (product && product.isActive) subtotal += product.price * line.qty;
+    return product && product.isActive
+      ? [{ price: product.price, oldPrice: product.oldPrice, qty: line.qty }]
+      : [];
+  });
+  const subtotal = priced.reduce((sum, line) => sum + line.price * line.qty, 0);
+  const discountable = discountableSubtotal(priced);
+  const hasSaleItems = priced.some((line) => line.oldPrice !== null);
+
+  if (input.discountCode === undefined) {
+    return { subtotal, discount: 0, hasSaleItems };
   }
 
-  if (input.discountCode === undefined) return { subtotal, discount: 0 };
-
   const found = await DiscountCodeDao.findByCode(db, input.discountCode);
-  const applicable = assertDiscountApplicable(found, subtotal, new Date());
-  return { subtotal, discount: computeDiscount(applicable, subtotal) };
+  const applicable = assertDiscountApplicable(
+    found,
+    discountable,
+    new Date(),
+    hasSaleItems,
+  );
+  return {
+    subtotal,
+    discount: computeDiscount(applicable, discountable),
+    hasSaleItems,
+  };
 };

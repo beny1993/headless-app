@@ -94,6 +94,8 @@ type SeedProduct = {
   sku: string;
   brand: string;
   benefit: string;
+  /** Other spellings a shopper searches by, as the admin form takes them. */
+  alternateNames?: string;
   /** Integer Toman. */
   price: number;
   oldPrice: number | null;
@@ -263,6 +265,9 @@ export const SEED_PRODUCTS: SeedProduct[] = [
     sku: 'GC-CAT-MALT-100',
     brand: 'GimCat',
     benefit: 'کمک به دفع گلوله مویی',
+    // The spellings shoppers type for this brand, so a search for «جیم کت»
+    // finds the product whose page says «GimCat».
+    alternateNames: 'جیم کت، جیمکت، GimCat Malt',
     price: 148_000,
     oldPrice: 165_000,
     stock: 16,

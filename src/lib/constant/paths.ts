@@ -9,6 +9,8 @@ import type { ContentArea } from '@/lib/content/site-content';
 export const PATHS = {
   HOME: '/',
   SHOP: '/shop',
+  /** The sale campaign's page (Black Friday first); same URL every campaign. */
+  SALE: '/sale',
   PRODUCT: '/product',
   ABOUT: '/about',
   ACCOUNT: '/account',
@@ -93,6 +95,7 @@ export const PROTECTED_PATHS = {
   INSIGHTS: '/admin-panel/insights',
   /** The discount-code manager — «کدهای تخفیف» in the sidebar. */
   DISCOUNTS: '/admin-panel/discounts',
+  CAMPAIGN: '/admin-panel/campaign',
   /** The shipping-rate editor — «نرخ ارسال» in the sidebar. */
   SHIPPING: '/admin-panel/shipping',
   /** The storefront content editor — «محتوای سایت» in the sidebar. The base
@@ -143,6 +146,8 @@ export const API_PATHS = {
   ADMIN_ORDERS: '/api/admin/orders',
   // Admin discount codes — create + toggle active. Same `/admin/*` guard.
   ADMIN_DISCOUNTS: '/api/admin/discounts',
+  ADMIN_CAMPAIGN: '/api/admin/campaign',
+  ADMIN_CAMPAIGN_END: '/api/admin/campaign/end',
   // Admin province management — create + activate/deactivate. Same `/admin/*`
   // guard; deliberately not under `/shipping/rates`, where a method-agnostic
   // guard would also 403 the public `GET /shipping/rates` checkout reads.
@@ -182,6 +187,10 @@ export const API_PATHS = {
 /** The admin status-transition path for one order, by id. */
 export const apiAdminOrderTransitionsPath = (id: string) =>
   `${API_PATHS.ADMIN_ORDERS}/${encodeURIComponent(id)}/transitions`;
+
+/** The admin's «تأیید پرداخت» for one card-to-card order, by id. */
+export const apiAdminOrderConfirmPaymentPath = (id: string) =>
+  `${API_PATHS.ADMIN_ORDERS}/${encodeURIComponent(id)}/confirm-payment`;
 
 /**
  * Where the owner of an order uploads a card-to-card receipt (`POST`,

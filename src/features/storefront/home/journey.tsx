@@ -57,7 +57,7 @@ export function JourneySection({
         <span className="text-accent-strong mb-3 inline-block text-sm font-medium">
           {content.eyebrow}
         </span>
-        <h2 className="mb-3 text-4xl font-black">{content.headline}</h2>
+        <h2 className="mb-3 text-4xl font-semibold">{content.headline}</h2>
         <p className="text-muted-foreground mb-12 whitespace-pre-line">
           {content.body}
         </p>

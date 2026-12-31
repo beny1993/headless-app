@@ -55,7 +55,9 @@ export const validateAddress = (
   if (!values.city.trim()) errors.city = 'شهر را وارد کن.';
   if (values.addressLine.trim().length < 10)
     errors.addressLine = 'آدرس کامل را وارد کن (حداقل ۱۰ حرف).';
-  if (normalizePostalCode(values.postalCode).length !== 10)
+  const postalCode = normalizePostalCode(values.postalCode);
+  // Optional: blank passes, anything typed must be the whole ten digits.
+  if (postalCode && postalCode.length !== 10)
     errors.postalCode = 'کد پستی باید ۱۰ رقم باشد.';
   return errors;
 };
@@ -77,7 +79,7 @@ export const addressResponseSchema = z.object({
   provinceId: z.number().int().positive(),
   provinceName: z.string(),
   city: z.string(),
-  postalCode: z.string(),
+  postalCode: z.string().nullable(),
   addressLine: z.string(),
   createdAt: z.iso.datetime(),
 });

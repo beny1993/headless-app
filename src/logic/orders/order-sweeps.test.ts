@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   captureException: vi.fn(),
   captureMessage: vi.fn(),
 }));
-vi.mock('@/logic/orders/expire-receipt-orders', () => ({
+vi.mock('@/logic/orders/lifecycle', () => ({
   expireReceiptOrders: mocks.expireReceiptOrders,
 }));
 vi.mock('@/logic/payments/reconcile', () => ({

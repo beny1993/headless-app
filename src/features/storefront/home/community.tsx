@@ -27,7 +27,7 @@ export function CommunitySection({
           <span className="text-accent-strong mb-3 inline-block text-sm font-medium">
             {content.eyebrow}
           </span>
-          <h2 className="text-4xl font-black">{content.headline}</h2>
+          <h2 className="text-4xl font-semibold">{content.headline}</h2>
         </div>
 
         <div className="grid auto-rows-[180px] grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">

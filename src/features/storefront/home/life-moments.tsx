@@ -99,7 +99,7 @@ export function LifeMomentsSection({
             <p className="text-muted-foreground mb-1 text-sm">
               {content.eyebrow}
             </p>
-            <h2 className="text-4xl font-black">{content.headline}</h2>
+            <h2 className="text-4xl font-semibold">{content.headline}</h2>
           </div>
         </div>
 

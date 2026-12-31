@@ -1,0 +1,128 @@
+# Builds the production image on GitHub's runners and hands it to Coolify, so
+# the VPS only pulls and runs it. A `next build` peaks at ~3 GB of RAM and every
+# core it can get; done on the VPS it slowed the live shop for the whole build
+# and kept the box from shrinking to 4 GB (measured 2026-10-27).
+#
+# main → GitHub environment `production`, develop → `staging`. Each environment
+# carries its own NEXT_PUBLIC_* values as *variables* (they are inlined into the
+# public bundle, so nothing there is secret) plus the Coolify deploy settings.
+# Setup, switch-over and rollback: docs/DEPLOY.md §4.
+name: Deploy image
+
+on:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  gates:
+    # A broken commit must not reach an image. The steps live in gates.yml,
+    # which also runs on every pull request.
+    if: github.ref_name == 'main' || github.ref_name == 'develop'
+    uses: ./.github/workflows/gates.yml
+
+  build:
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+      packages: write
+    # A newer push to the same branch supersedes this build. Deploys have their
+    # own group below, which never cancels.
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Refuse an image without its origin
+        # The Dockerfile defaults NEXT_PUBLIC_APP_URL to localhost, which builds
+        # fine and then rejects every sign-in in production. Fail here instead.
+        if: vars.NEXT_PUBLIC_APP_URL == ''
+        run: |
+          echo "::error::NEXT_PUBLIC_APP_URL is not set on the '${{ github.ref_name == 'main' && 'production' || 'staging' }}' environment"
+          exit 1
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          # The VPS is an x86 Xeon.
+          platforms: linux/amd64
+          push: true
+          # The immutable sha tag is what Coolify deploys (rollback = deploy an
+          # older one); the environment tag only says what is current.
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE }}:${{ github.ref_name == 'main' && 'production' || 'staging' }}
+          # `source` links the package to this repo, so it inherits the repo's
+          # access instead of standing alone.
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL }}
+            NEXT_PUBLIC_STORAGE_BASE_URL=${{ vars.NEXT_PUBLIC_STORAGE_BASE_URL }}
+            NEXT_PUBLIC_SENTRY_DSN=${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
+            NEXT_PUBLIC_SENTRY_ENVIRONMENT=${{ vars.NEXT_PUBLIC_SENTRY_ENVIRONMENT }}
+            NEXT_PUBLIC_UMAMI_SCRIPT_URL=${{ vars.NEXT_PUBLIC_UMAMI_SCRIPT_URL }}
+            NEXT_PUBLIC_UMAMI_WEBSITE_ID=${{ vars.NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
+          cache-from: type=gha,scope=${{ github.ref_name }}
+          cache-to: type=gha,mode=max,scope=${{ github.ref_name }}
+
+  deploy:
+    # Off until COOLIFY_AUTO_DEPLOY is 'true' on the environment: Cloudflare's
+    # Bot Fight Mode on bendev.ir challenges GitHub's runners, and the free
+    # plan cannot exempt a path from it. Until then deploys are a click in
+    # Coolify, which pulls the moving tag (docs/DEPLOY.md §4).
+    if: vars.COOLIFY_AUTO_DEPLOY == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    concurrency:
+      group: deploy-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Point Coolify at the new image and deploy
+        env:
+          COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          if [ -z "$COOLIFY_URL" ] || [ -z "$COOLIFY_TOKEN" ] || [ -z "$APP_UUID" ]; then
+            echo "::notice::Coolify is not configured for this environment; image $IMAGE:$TAG is pushed but not deployed."
+            exit 0
+          fi
+          api() {
+            curl --silent --show-error --fail-with-body --max-time 60 \
+              -H "Authorization: Bearer $COOLIFY_TOKEN" \
+              -H 'Content-Type: application/json' "$@"
+          }
+          # Setting the tag is idempotent, so it may retry; the deploy call is
+          # sent once, since a retried one could queue the deploy twice.
+          api --retry 3 --retry-all-errors --retry-delay 10 \
+            -X PATCH "$COOLIFY_URL/api/v1/applications/$APP_UUID" \
+            --data "{\"docker_registry_image_tag\":\"$TAG\"}"
+          echo
+          # Coolify 4.5 takes the deploy as a POST; a GET answers 405.
+          api -X POST "$COOLIFY_URL/api/v1/deploy" \
+            --data "{\"uuid\":\"$APP_UUID\",\"force\":false}"
+          echo
+          echo "::notice::Deploy of $IMAGE:$TAG queued in Coolify. Coolify's deployment log shows whether it turned healthy."

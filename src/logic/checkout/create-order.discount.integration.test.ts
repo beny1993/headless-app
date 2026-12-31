@@ -16,13 +16,20 @@ import { provinces, shippingRates } from '@/db/schema/shipping';
 import { DISCOUNT_TYPES } from '@/lib/discount/discount-code';
 import { PAYMENT_METHODS } from '@/lib/orders/order-status';
 import { CheckoutError } from '@/logic/checkout/checkout-error';
-import { DISCOUNT_FIELD } from '@/logic/checkout/discount';
+import {
+  DISCOUNT_FIELD,
+  DISCOUNT_SALE_ONLY,
+  belowMinimumWithSaleMessage,
+} from '@/logic/checkout/discount';
 import { databaseReachable, importWithDb, testDb } from '@/db/test-db';
 import { OrderFixtures } from '@/db/order-test-fixtures';
 import type { CheckoutInput } from '@/lib/checkout/checkout-input';
 
 const { createOrder, ZERO_TOTAL_REFUSED } = await importWithDb(
   () => import('@/logic/checkout/create-order'),
+);
+const { previewDiscount } = await importWithDb(
+  () => import('@/logic/checkout/preview-discount'),
 );
 const { DiscountCodeDao } = await importWithDb(
   () => import('@/db/dao/DiscountCodeDao'),
@@ -557,6 +564,144 @@ describe.skipIf(!databaseReachable)('createOrder — discount codes', () => {
         .where(eq(orders.id, order.id));
       expect(reread.discount).toBe(25_000);
       expect(reread.discountCode).toBe(code.code);
+    });
+  });
+
+  // ── Sale-priced lines (Benyamin, 2026-11-21: a code does not stack on a sale) ─
+  //
+  // A line whose product carries a «was» price is already discounted; the code
+  // is measured on the other lines only — its percent, its fixed amount's
+  // clamp and its minimum — in the order and in the preview alike.
+
+  describe('sale-priced lines take no code', () => {
+    const cart = async () => {
+      const category = await fx.category();
+      const regular = await fx.product(category, { price: 100_000, stock: 10 });
+      const onSale = await fx.product(category, {
+        price: 80_000,
+        oldPrice: 120_000,
+        stock: 10,
+      });
+      return { regular, onSale };
+    };
+
+    it('applies a percent to the regular lines only, in the order and the preview', async () => {
+      const user = await fx.user();
+      const { regular, onSale } = await cart();
+      const prov = await province(0);
+      const code = await makeCode({ type: DISCOUNT_TYPES.PERCENT, value: 10 });
+      const items = [
+        { productId: regular.id, qty: 2 },
+        { productId: onSale.id, qty: 1 },
+      ];
+
+      const preview = await previewDiscount({ items, discountCode: code.code });
+      expect(preview).toEqual({
+        subtotal: 280_000,
+        discount: 20_000,
+        hasSaleItems: true,
+      });
+
+      const order = await createOrder(
+        user.id,
+        buildInput(prov, items, { discountCode: code.code }),
+      );
+      fx.remember(order.id);
+      expect(order.subtotal).toBe(280_000);
+      expect(order.discount).toBe(20_000); // 10% of 200,000, not of 280,000
+      expect(order.total).toBe(260_000);
+    });
+
+    it('clamps a fixed amount to the regular lines', async () => {
+      const user = await fx.user();
+      const { regular, onSale } = await cart();
+      const prov = await province(0);
+      const code = await makeCode({
+        type: DISCOUNT_TYPES.FIXED,
+        value: 150_000,
+      });
+      const items = [
+        { productId: regular.id, qty: 1 },
+        { productId: onSale.id, qty: 2 },
+      ];
+
+      const order = await createOrder(
+        user.id,
+        buildInput(prov, items, { discountCode: code.code }),
+      );
+      fx.remember(order.id);
+      expect(order.discount).toBe(100_000); // the regular line's 100,000
+      expect(order.total).toBe(260_000 - 100_000);
+    });
+
+    it('measures the minimum order on the regular lines', async () => {
+      const user = await fx.user();
+      const { regular, onSale } = await cart();
+      const prov = await province(0);
+      const code = await makeCode({ minOrderAmount: 150_000 });
+      // 340,000 in the cart, but only 100,000 a code may apply to.
+      const items = [
+        { productId: regular.id, qty: 1 },
+        { productId: onSale.id, qty: 3 },
+      ];
+
+      await expect(
+        previewDiscount({ items, discountCode: code.code }),
+      ).rejects.toThrow(belowMinimumWithSaleMessage(150_000));
+      const failed = createOrder(
+        user.id,
+        buildInput(prov, items, { discountCode: code.code }),
+      );
+      await expect(failed).rejects.toBeInstanceOf(CheckoutError);
+      await expect(failed).rejects.toMatchObject({ field: DISCOUNT_FIELD });
+      expect(await usageOf(code.id)).toBe(0);
+      expect(await stockOf(regular.id)).toBe(10);
+      expect(await ordersForUser(user.id)).toHaveLength(0);
+    });
+
+    it('refuses a code on a cart of sale items only, with nothing consumed or reserved', async () => {
+      const user = await fx.user();
+      const { onSale } = await cart();
+      const prov = await province(0);
+      const code = await makeCode();
+      const items = [{ productId: onSale.id, qty: 2 }];
+
+      await expect(
+        previewDiscount({ items, discountCode: code.code }),
+      ).rejects.toThrow(DISCOUNT_SALE_ONLY);
+      await expect(
+        createOrder(
+          user.id,
+          buildInput(prov, items, { discountCode: code.code }),
+        ),
+      ).rejects.toThrow(DISCOUNT_SALE_ONLY);
+      expect(await usageOf(code.id)).toBe(0);
+      expect(await stockOf(onSale.id)).toBe(10);
+      expect(await ordersForUser(user.id)).toHaveLength(0);
+    });
+
+    it('still checks out a sale-only cart with no code, at the sale price', async () => {
+      const user = await fx.user();
+      const { onSale } = await cart();
+      const prov = await province(0);
+      const items = [{ productId: onSale.id, qty: 2 }];
+
+      expect(await previewDiscount({ items })).toEqual({
+        subtotal: 160_000,
+        discount: 0,
+        hasSaleItems: true,
+      });
+      const order = await createOrder(user.id, buildInput(prov, items));
+      fx.remember(order.id);
+      expect(order.subtotal).toBe(160_000);
+      expect(order.discount).toBe(0);
+    });
+
+    it('says a cart with no sale items has none', async () => {
+      const { regular } = await cart();
+      expect(
+        await previewDiscount({ items: [{ productId: regular.id, qty: 1 }] }),
+      ).toMatchObject({ hasSaleItems: false });
     });
   });
 });

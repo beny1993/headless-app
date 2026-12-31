@@ -89,10 +89,18 @@ export const products = pgTable(
     /** One-line selling point under the title on the product card. */
     benefit: text('benefit'),
     /**
-     * The search index's copy of this product: `title`, `brand` and `benefit`
-     * run through `normalizeSearchText` and joined with spaces. Never displayed,
-     * never edited — `ProductDao` is its only writer and recomputes it on every
-     * write, which is what «normalize on write» means here.
+     * Other names a shopper may search the product by — another spelling of
+     * its brand («بیوفلین» beside «بایوفلاین»), its Latin name — as the admin
+     * typed them, separated by commas (`splitAlternateNames` reads them). In
+     * `search_text`, on the product page, and its `Product.alternateName`.
+     */
+    alternateNames: text('alternate_names'),
+    /**
+     * The search index's copy of this product: `title`, `brand`, `benefit`,
+     * `alternateNames` and `variantLabel` run through `normalizeSearchText`
+     * and joined with spaces. Never displayed, never edited — `ProductDao` is
+     * its only writer and recomputes it on every write, which is what
+     * «normalize on write» means here.
      *
      * `description` is deliberately left out. It is prose, and trigram
      * similarity is measured against the whole stored string, so paragraphs of

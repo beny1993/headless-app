@@ -141,9 +141,9 @@ describe('checkout — a saved address skips the address step', () => {
       '',
     );
     expect((screen.getByLabelText('شهر') as HTMLInputElement).value).toBe('');
-    expect((screen.getByLabelText('کد پستی') as HTMLInputElement).value).toBe(
-      '',
-    );
+    expect(
+      (screen.getByLabelText('کد پستی (اختیاری)') as HTMLInputElement).value,
+    ).toBe('');
     expect(
       (screen.getByLabelText('آدرس کامل') as HTMLTextAreaElement).value,
     ).toBe('');

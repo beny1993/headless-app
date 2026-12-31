@@ -4,6 +4,8 @@ import {
   checkoutResultPath,
 } from '@/lib/constant/paths';
 import { formatNumber } from '@/lib/format';
+import { ORDER_STATUSES } from '@/lib/orders/order-status';
+import { orderStatusBadge } from '@/lib/orders/order-status-display';
 import type { Locator, Page } from '@playwright/test';
 import { z } from 'zod';
 import {
@@ -19,8 +21,10 @@ import {
   LOW_STOCK_PRODUCT,
   placeOrder,
   reachPayment,
+  RECIPIENT_NAME,
   resultOrderId,
   test,
+  RECEIPT_IN_REVIEW_LABEL,
 } from './support';
 
 test.use({ storageState: CUSTOMER_STATE });
@@ -105,11 +109,13 @@ test('card to card: the screenshot attached at checkout accepts the order, and o
       .locator('img'),
   );
 
-  // A new account's recipient name starts blank, never as its phone number;
-  // the phone itself is prefilled.
+  // The recipient name is blank for a new account, never its phone number,
+  // and the first order's recipient once one has named it — the shared
+  // customer may or may not have ordered already, depending on which spec ran
+  // first. The phone itself is prefilled.
   await expect(
     page.locator('[data-umami-event="checkout-recipient-name"]'),
-  ).toHaveValue('');
+  ).toHaveValue(new RegExp(`^(${RECIPIENT_NAME})?$`));
   await expect(
     page.locator('[data-umami-event="checkout-recipient-phone"]'),
   ).toHaveValue(/^09\d{9}$/);
@@ -134,12 +140,17 @@ test('card to card: the screenshot attached at checkout accepts the order, and o
   const orderId = await resultOrderId(page);
   placedOrder = orderId;
 
-  // Placed and accepted in that one click: no waiting page on this path.
+  // Placed and accepted in that one click: no waiting page on this path. But
+  // never «پرداختی شما تأیید شد» yet: that waits for the admin to check the
+  // receipt (Benyamin, 2026-10-31).
   await expect(
     page.getByRole('heading', { name: 'سفارش ثبت شد!' }),
   ).toBeVisible();
   const status = page.getByText('وضعیت سفارش', { exact: true }).locator('..');
-  await expect(status).toContainText('در حال پردازش');
+  await expect(status).toContainText(RECEIPT_IN_REVIEW_LABEL);
+  await expect(page.getByRole('main')).not.toContainText(
+    orderStatusBadge(ORDER_STATUSES.PROCESSING).label,
+  );
   await expect(
     page.getByText(
       'رسید دریافت شد و سفارش پذیرفته شد؛ پس از بررسی رسید، ارسال می‌شود.',
@@ -196,7 +207,7 @@ test('card to card: the screenshot attached at checkout accepts the order, and o
     `[data-umami-event="account-order-open"][href="${accountOrderPath(orderId)}"]`,
   );
   await expect(listed).toBeVisible();
-  await expect(listed).toContainText('در حال پردازش');
+  await expect(listed).toContainText(RECEIPT_IN_REVIEW_LABEL);
   await listed.click();
   await expect(
     page.locator('[data-umami-event="account-order-receipt-open"]'),

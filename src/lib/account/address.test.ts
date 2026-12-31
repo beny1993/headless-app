@@ -168,7 +168,6 @@ describe('validateAddress', () => {
       recipientPhone: 'شماره تماس گیرنده را وارد کن.',
       provinceId: 'استان را انتخاب کن.',
       city: 'شهر را وارد کن.',
-      postalCode: 'کد پستی باید ۱۰ رقم باشد.',
       addressLine: 'آدرس کامل را وارد کن (حداقل ۱۰ حرف).',
     });
   });
@@ -182,7 +181,18 @@ describe('validateAddress', () => {
     ).toEqual({});
   });
 
-  it('wants exactly ten postal-code digits, separators ignored', () => {
+  it('takes the postal code as optional: blank or only separators passes', () => {
+    for (const postalCode of ['', '   ', '-', ' - '])
+      expect(validateAddress({ ...form(), postalCode }, false)).toEqual({});
+  });
+
+  it('wants exactly ten postal-code digits when one is typed, separators ignored', () => {
+    expect(
+      validateAddress({ ...form(), postalCode: '۱۲۳۴۵۶۷۸۹۰' }, false),
+    ).toEqual({});
+    expect(validateAddress({ ...form(), postalCode: '1' }, false)).toEqual({
+      postalCode: 'کد پستی باید ۱۰ رقم باشد.',
+    });
     expect(
       validateAddress({ ...form(), postalCode: '12345-67890' }, false),
     ).toEqual({});

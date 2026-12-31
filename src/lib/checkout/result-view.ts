@@ -1,21 +1,31 @@
-// The checkout result page is ONE page that branches on the order's
-// server-authoritative status ([[Design - Checkout Flow Frontend]]). This pure
-// map is that branch, split out so it can be tested exhaustively over every
-// status — including the terminal ones a returning shopper can now hit, since
-// the Zarinpal reconcile sweep turns an abandoned `pending_payment` order into
-// `failed` + restock. Client-safe: it imports only the status vocabulary, no
-// drizzle / `pg`.
+// What a shopper sees of their own order, on the checkout result page and the
+// account order page alike: `shopperOrderView` answers it once, and both pages
+// only lay it out. It branches on the order's server-authoritative status
+// ([[Design - Checkout Flow Frontend]]), split out so it can be tested
+// exhaustively over every status — including the terminal ones a returning
+// shopper can hit, since the Zarinpal reconcile sweep turns an abandoned
+// `pending_payment` order into `failed` + restock. Client-safe: it imports only
+// the order vocabulary and formatting, no drizzle / `pg`.
 //
 // The status is read from GET /api/orders/:id (server-side, owner-scoped), NEVER
 // from the callback's query params — the callback strips `Authority`/`Status`
 // from its redirect target.
-import { formatNumber } from '@/lib/format';
+import { formatJalaliDateTime, formatNumber } from '@/lib/format';
 import {
+  isShopperCancellable,
   ORDER_STATUSES,
   PAYMENT_METHODS,
+  PAYMENT_STATUSES,
   type OrderStatus,
   type PaymentMethod,
+  type PaymentStatus,
 } from '@/lib/orders/order-status';
+import { orderStageBadge } from '@/lib/orders/order-status-display';
+import {
+  orderStage,
+  type OrderStage,
+  type OrderStageInput,
+} from '@/lib/orders/order-stage';
 import { RECEIPT_WAIT_MINUTES } from '@/lib/orders/receipt';
 
 /** Which of the three result views an order status renders. */
@@ -62,6 +72,10 @@ const VIEW_BY_STATUS: Record<OrderStatus, ResultView> = {
 export const resultView = (status: OrderStatus): ResultView =>
   VIEW_BY_STATUS[status];
 
+/** A checkout request that failed with nothing more specific to say. */
+export const CHECKOUT_GENERIC_ERROR =
+  'ثبت سفارش انجام نشد. لطفاً دوباره تلاش کن.';
+
 /**
  * A shopper's way back to money they may have transferred for a dead order —
  * a cancelled one here, a card-to-card checkout the server refused in the form.
@@ -93,7 +107,15 @@ export const cancellationNote = ({
 type ResultCopy = { kind: ResultKind; title: string; sub: string };
 
 /** What an accepted card-to-card order's result page says under «سفارش ثبت شد!». */
-const codSub = (status: OrderStatus, receiptCount: number): string => {
+const codSub = (
+  { status, isPaid }: OrderStage,
+  receiptCount: number,
+): string => {
+  // The admin confirmed the transfer («تأیید پرداخت»): no review left to wait
+  // for, as the badge beside this copy already says.
+  if (status === ORDER_STATUSES.PROCESSING && isPaid) {
+    return 'پرداخت شما تأیید شد و سفارش در حال آماده‌سازی است.';
+  }
   if (status === ORDER_STATUSES.PROCESSING) {
     // Accepted by hand (a receipt sent by DM), or processing from before
     // receipts existed: no receipt arrived here.
@@ -118,11 +140,7 @@ const codSub = (status: OrderStatus, receiptCount: number): string => {
  * transferred and was turned down.
  */
 export const resultCopy = (
-  order: {
-    status: OrderStatus;
-    paymentMethod: PaymentMethod;
-    cancellationReason: string | null;
-  },
+  order: OrderStage & { cancellationReason: string | null },
   receiptCount: number,
 ): ResultCopy => {
   const { kind } = resultView(order.status);
@@ -132,7 +150,7 @@ export const resultCopy = (
       return {
         kind,
         title: 'سفارش ثبت شد!',
-        sub: codSub(order.status, receiptCount),
+        sub: codSub(order, receiptCount),
       };
     }
     if (kind === 'pending') {
@@ -162,4 +180,81 @@ export const resultCopy = (
       sub: 'پرداخت این سفارش کامل نشد و مبلغی از حساب شما کسر نشده است. برای خرید می‌توانی دوباره اقدام کنی.',
     },
   }[kind];
+};
+
+/** The order as the shopper's pages load it (`getOwnedOrder`), as far as the view reads it. */
+type ShopperOrder = Omit<OrderStageInput, 'payments'> & {
+  cancellationReason: string | null;
+  payments: readonly { status: PaymentStatus; reference: string | null }[];
+  receipts: readonly { id: string; createdAt: Date }[];
+};
+
+/**
+ * Everything the two shopper order pages decide about an order. Where the
+ * pages say different things today, each has its own field, named for the page
+ * that reads it.
+ */
+type ShopperOrderView = {
+  stage: OrderStage;
+  /** The status pill. */
+  badge: ReturnType<typeof orderStageBadge>;
+  /**
+   * The result page's heading and sub-copy (`resultCopy`); the account page
+   * shows it as the banner of an order still waiting for its receipt.
+   */
+  copy: ResultCopy;
+  /** «پرداخت» again: only an unpaid gateway order can start a payment. */
+  retry: boolean;
+  /**
+   * The order still waits for its receipt: «ارسال رسید» back to the
+   * checkout's retry, the one place a receipt is sent.
+   */
+  sendReceipt: boolean;
+  /** «لغو سفارش» (account page): the rule `cancelByShopper` enforces. */
+  cancel: boolean;
+  /**
+   * The account page's «این سفارش لغو شد.» banner: the admin's reason and, for
+   * card to card, the way back to a transfer — with the support number then.
+   */
+  cancelled: { note: string; refund: boolean } | null;
+  /** The result page's support number, under any order not placed and live. */
+  support: boolean;
+  /**
+   * The account page's payment line: a settled payment if there is one, else
+   * the latest attempt. A card-to-card order before delivery has one pending row.
+   */
+  payment: { status: PaymentStatus; reference: string | null } | undefined;
+  /** The receipts the checkout uploaded, oldest first, dated for the box. */
+  receipts: { id: string; uploadedAt: string }[];
+};
+
+export const shopperOrderView = (order: ShopperOrder): ShopperOrderView => {
+  const stage = orderStage(order);
+  const copy = resultCopy(
+    { ...stage, cancellationReason: order.cancellationReason },
+    order.receipts.length,
+  );
+  return {
+    stage,
+    badge: orderStageBadge(stage),
+    copy,
+    retry: resultView(order.status).showRetry,
+    sendReceipt: order.status === ORDER_STATUSES.AWAITING_RECEIPT,
+    cancel: isShopperCancellable(order.status),
+    cancelled:
+      order.status === ORDER_STATUSES.CANCELLED
+        ? {
+            note: cancellationNote(order),
+            refund: order.paymentMethod === PAYMENT_METHODS.COD,
+          }
+        : null,
+    support: copy.kind !== 'success',
+    payment:
+      order.payments.find((p) => p.status === PAYMENT_STATUSES.PAID) ??
+      order.payments.at(-1),
+    receipts: order.receipts.map((receipt) => ({
+      id: receipt.id,
+      uploadedAt: formatJalaliDateTime(receipt.createdAt),
+    })),
+  };
 };

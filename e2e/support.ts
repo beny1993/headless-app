@@ -22,10 +22,15 @@ import {
   productPath,
 } from '@/lib/constant/paths';
 import {
+  adminNextStatuses,
+  ORDER_STATUS_VALUES,
   ORDER_STATUSES,
   PAYMENT_METHODS,
+  type OrderStatus,
   type PaymentMethod,
 } from '@/lib/orders/order-status';
+import { DELIVERY_METHODS } from '@/lib/orders/delivery-method';
+import { orderStageBadge } from '@/lib/orders/order-status-display';
 
 export { expect };
 
@@ -270,21 +275,40 @@ export async function openCheckout(page: Page, product = IN_STOCK_PRODUCT) {
 }
 
 /**
+ * The badge of a card-to-card order its receipt accepted, before the admin's
+ * «تأیید پرداخت»: never «پرداختی شما تأیید شد».
+ */
+export const RECEIPT_IN_REVIEW_LABEL = orderStageBadge({
+  status: ORDER_STATUSES.PROCESSING,
+  paymentMethod: PAYMENT_METHODS.COD,
+  deliveryMethod: DELIVERY_METHODS.POST,
+  isPaid: false,
+}).label;
+
+/** The recipient every spec's checkout names — and so the customer's account name. */
+export const RECIPIENT_NAME = 'سارا محمدی';
+
+/**
  * Step 1 of the open checkout wizard, the recipient. The phone arrives
- * prefilled from the account, the name does not — a new account has none.
+ * prefilled from the account; the name only once an earlier order has named
+ * it (`UserDao.fillBlankName`), and always as this one, so it is typed anyway.
  */
 export async function passRecipientStep(page: Page) {
   await page
     .locator('[data-umami-event="checkout-recipient-name"]')
-    .fill('سارا محمدی');
+    .fill(RECIPIENT_NAME);
   await page.locator('[data-umami-event="checkout-step-next"]').click();
 }
 
 /**
  * Walks the open checkout wizard to its payment step, delivering to the first
- * seeded province — for a spec that reads that step before submitting.
+ * seeded province — for a spec that reads that step before submitting. The
+ * postal code is optional; pass `''` to leave it blank.
  */
-export async function reachPayment(page: Page) {
+export async function reachPayment(
+  page: Page,
+  { postalCode = '1234567890' }: { postalCode?: string } = {},
+) {
   await passRecipientStep(page);
 
   await page
@@ -296,7 +320,7 @@ export async function reachPayment(page: Page) {
     .fill('خیابان آزادی، کوچه بهار، پلاک ۱۲');
   await page
     .locator('[data-umami-event="checkout-postal-code"]')
-    .fill('1234567890');
+    .fill(postalCode);
   await page.locator('[data-umami-event="checkout-step-next"]').click();
 }
 
@@ -368,6 +392,30 @@ const cancelOrder = async (admin: APIRequestContext, orderId: string) => {
   expect(response.status(), 'closing the order').toBe(200);
 };
 
+/** Cancels order `orderId` if its current status passes `when`. */
+async function cancelIf(
+  admin: APIRequestContext,
+  orderId: string,
+  when: (status: OrderStatus) => boolean,
+) {
+  const response = await admin.get(`${API_PATHS.ADMIN_ORDERS}/${orderId}`);
+  expect(response.status(), 'reading the order to close').toBe(200);
+  const { data } = z
+    .object({ data: z.object({ status: z.enum(ORDER_STATUS_VALUES) }) })
+    .parse(await response.json());
+  if (when(data.status)) await cancelOrder(admin, orderId);
+}
+
+/**
+ * Cancel order `orderId` if it can still be cancelled — for a spec that may
+ * have shipped it (a shipped order cannot be), and must not leave it open
+ * holding stock when it failed before.
+ */
+export const closeIfCancellable = (admin: APIRequestContext, orderId: string) =>
+  cancelIf(admin, orderId, (status) =>
+    adminNextStatuses(status).includes(ORDER_STATUSES.CANCELLED),
+  );
+
 /**
  * For the `afterEach` of a test that is meant to move its order on (ship,
  * cancel): closes the order only if it is STILL waiting for its receipt — as
@@ -377,16 +425,12 @@ const cancelOrder = async (admin: APIRequestContext, orderId: string) => {
  * move on — accepted, shipped, already cancelled — is left exactly as it is.
  * `admin` is a request context signed in as the admin.
  */
-export async function closeIfStillWaiting(
+export const closeIfStillWaiting = (
   admin: APIRequestContext,
   orderId: string,
-) {
-  const response = await admin.get(`${API_PATHS.ADMIN_ORDERS}/${orderId}`);
-  expect(response.status(), 'reading the order to close').toBe(200);
-  const { data } = z
-    .object({ data: z.object({ status: z.string() }) })
-    .parse(await response.json());
-  if (data.status === ORDER_STATUSES.AWAITING_RECEIPT) {
-    await cancelOrder(admin, orderId);
-  }
-}
+) =>
+  cancelIf(
+    admin,
+    orderId,
+    (status) => status === ORDER_STATUSES.AWAITING_RECEIPT,
+  );

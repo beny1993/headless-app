@@ -34,6 +34,15 @@ const BASE = 'http://localhost:3000/api/auth';
 const SEND = '/phone-number/send-otp';
 const VERIFY = '/phone-number/verify';
 
+/**
+ * The `verification.identifier` the phone-number plugin files a code under.
+ * By better-auth 1.7.18 that is the phone behind a prefix rather than the
+ * bare phone; the plugin does not export its helper, so the tests that reach
+ * the row directly spell it here, and each one checks it found a row, so a
+ * future rename fails them instead of turning them vacuous.
+ */
+const otpIdentifier = (phone: string) => `phone-number-otp-${phone}`;
+
 /** A private range nothing else in the suite uses, so buckets never collide. */
 let ipCounter = 0;
 const freshIp = () =>
@@ -65,7 +74,7 @@ describe.skipIf(!databaseReachable)('phone OTP authentication', () => {
     await testDb.delete(users).where(inArray(users.phoneNumber, phones));
     await testDb
       .delete(verificationTokens)
-      .where(inArray(verificationTokens.identifier, phones));
+      .where(inArray(verificationTokens.identifier, phones.map(otpIdentifier)));
     await testDb.delete(otpSendLog).where(inArray(otpSendLog.phone, phones));
     phones.length = 0;
   });
@@ -317,10 +326,12 @@ describe.skipIf(!databaseReachable)('phone OTP authentication', () => {
     it('rejects a code that has expired', async () => {
       const { phone, code } = await requestCode();
       // Two minutes of real waiting, bought for one UPDATE.
-      await testDb
+      const expired = await testDb
         .update(verificationTokens)
         .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(verificationTokens.identifier, phone));
+        .where(eq(verificationTokens.identifier, otpIdentifier(phone)))
+        .returning();
+      expect(expired).toHaveLength(1);
 
       const response = await post(VERIFY, { phoneNumber: phone, code });
 
@@ -372,17 +383,18 @@ describe.skipIf(!databaseReachable)('phone OTP authentication', () => {
 
     it('leaves nothing behind to guess against', async () => {
       const { phone } = await requestCode();
+      const pending = () =>
+        testDb
+          .select()
+          .from(verificationTokens)
+          .where(eq(verificationTokens.identifier, otpIdentifier(phone)));
+      expect(await pending()).toHaveLength(1);
 
       for (let attempt = 0; attempt < 4; attempt++) {
         await post(VERIFY, { phoneNumber: phone, code: '000000' });
       }
 
-      expect(
-        await testDb
-          .select()
-          .from(verificationTokens)
-          .where(eq(verificationTokens.identifier, phone)),
-      ).toEqual([]);
+      expect(await pending()).toEqual([]);
     });
 
     it('still accepts the right code within the budget', async () => {

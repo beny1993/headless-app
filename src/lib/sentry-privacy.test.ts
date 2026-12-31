@@ -186,10 +186,17 @@ describe('admin query string privacy', () => {
     expect(requestPath).toBe('/admin-panel/users');
   });
 
-  it('leaves a storefront path and its query in that field', async () => {
-    const { requestPath } = await captureRequestError('/shop?q=royal', '/shop');
+  // Since SDK 10.78 the SDK itself drops every query from that field under
+  // `urlQueryParams: false`, a storefront page's too. Pinned so a later SDK
+  // that stops doing so shows up here; the admin cases above do not lean on it.
+  it('sends a storefront path without its query in that field', async () => {
+    const { raw, requestPath } = await captureRequestError(
+      '/shop?q=royal',
+      '/shop',
+    );
 
-    expect(requestPath).toBe('/shop?q=royal');
+    expect(raw).not.toContain('q=royal');
+    expect(requestPath).toBe('/shop');
   });
 });
 

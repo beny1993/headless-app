@@ -35,6 +35,28 @@ const validBody = () => ({
   paymentMethod: 'cod' as const,
 });
 
+describe('checkoutInputSchema — the recipient name', () => {
+  // A lone ZWNJ survives `trim()` and `min(1)`: stored, it would be an invisible
+  // recipient and, as the account's name, a blank no later order could fill.
+  it.each([
+    ['a ZWNJ', ZWNJ],
+    [
+      'zero-width characters between spaces',
+      ` ${String.fromCharCode(0x200b)}${String.fromCharCode(0x200d)} `,
+    ],
+  ])('rejects a name of only %s', (_label, value) => {
+    const body = validBody();
+    body.address.recipientName = value;
+    expect(checkoutInputSchema.safeParse(body).success).toBe(false);
+  });
+
+  it('keeps a ZWNJ inside a name, where Persian writes one', () => {
+    const body = validBody();
+    body.address.recipientName = `مهسا محمدی${ZWNJ}نژاد`;
+    expect(checkoutInputSchema.safeParse(body).success).toBe(true);
+  });
+});
+
 describe('checkoutInputSchema — bidi characters', () => {
   // Not a hypothetical: `create-order.ts` snapshots recipientName onto
   // `orders.recipient_name`, and the admin order list renders that snapshot. A
@@ -225,6 +247,61 @@ describe('checkoutInputSchema', () => {
           checkoutInputSchema.safeParse({ ...validBody(), address }).success,
         ).toBe(false);
       }
+    });
+
+    describe('postalCode (optional)', () => {
+      const parseWith = (postalCode: unknown) =>
+        checkoutInputSchema.safeParse({
+          ...validBody(),
+          address: { ...validBody().address, postalCode },
+        });
+      const without = () => {
+        const { postalCode: _omitted, ...address } = validBody().address;
+        return checkoutInputSchema.safeParse({ ...validBody(), address });
+      };
+
+      it('accepts an address with no postal code at all', () => {
+        const parsed = without();
+        expect(parsed.success).toBe(true);
+        expect(parsed.data?.address.postalCode).toBeUndefined();
+      });
+
+      it('reads a blank or whitespace-only code as absent', () => {
+        for (const blank of ['', '   ']) {
+          const parsed = parseWith(blank);
+          expect(parsed.success).toBe(true);
+          expect(parsed.data?.address.postalCode).toBeUndefined();
+        }
+      });
+
+      it('keeps ten ASCII digits as sent, trimmed', () => {
+        expect(parseWith(' 1234567890 ').data?.address.postalCode).toBe(
+          '1234567890',
+        );
+      });
+
+      it('rejects a code that is not exactly ten ASCII digits', () => {
+        for (const bad of [
+          '123456789',
+          '12345678901',
+          '12345-67890',
+          '۱۲۳۴۵۶۷۸۹۰',
+          'abcdefghij',
+          1234567890,
+          null,
+        ])
+          expect(parseWith(bad).success).toBe(false);
+      });
+
+      it('names the field in Persian when it refuses one', () => {
+        const parsed = parseWith('123');
+        expect(parsed.error?.issues).toEqual([
+          expect.objectContaining({
+            path: ['address', 'postalCode'],
+            message: 'کد پستی باید ۱۰ رقم باشد.',
+          }),
+        ]);
+      });
     });
 
     it('rejects an empty required text field', () => {

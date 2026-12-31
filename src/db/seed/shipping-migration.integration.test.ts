@@ -14,12 +14,13 @@
 // This lives beside the seed data it is pinned to, not in src/db/migrations/:
 // that folder is copied whole into the production image.
 import { readFileSync } from 'node:fs';
-import { TransactionRollbackError, asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import type { Tx } from '@/db';
 import { provinces, shippingRates } from '@/db/schema/shipping';
 import { SEED_PROVINCES } from '@/db/seed/shipping-data';
-import { databaseReachable, testDb } from '@/db/test-db';
+import { inScratchSchema } from '@/db/migration-probe';
+import { databaseReachable } from '@/db/test-db';
 import { normalizeProvinceName } from '@/lib/shipping/province-input';
 
 // Relative to the repo root, where vitest runs: under happy-dom `import.meta.url`
@@ -60,28 +61,12 @@ describe('migration 0011 — the file', () => {
 });
 
 describe.skipIf(!databaseReachable)('migration 0011 — the statement', () => {
-  /** Runs `run` against empty copies of the two tables; nothing is ever committed. */
-  const inScratchSchema = async (run: (tx: Tx) => Promise<void>) => {
-    try {
-      await testDb.transaction(async (tx) => {
-        await tx.execute(sql.raw('CREATE SCHEMA migration_0011_probe'));
-        for (const table of ['provinces', 'shipping_rates']) {
-          await tx.execute(
-            sql.raw(
-              `CREATE TABLE migration_0011_probe.${table} (LIKE public.${table} INCLUDING ALL)`,
-            ),
-          );
-        }
-        await tx.execute(
-          sql.raw('SET LOCAL search_path TO migration_0011_probe'),
-        );
-        await run(tx);
-        tx.rollback();
-      });
-    } catch (error) {
-      if (!(error instanceof TransactionRollbackError)) throw error;
-    }
-  };
+  const inScratch = (run: (tx: Tx) => Promise<void>) =>
+    inScratchSchema(
+      'migration_0011_probe',
+      ['provinces', 'shipping_rates'],
+      run,
+    );
 
   const migrate = (tx: Tx) => tx.execute(sql.raw(MIGRATION));
 
@@ -112,7 +97,7 @@ describe.skipIf(!databaseReachable)('migration 0011 — the statement', () => {
   };
 
   it('fills an empty database with all 31 — active, priced, id order = seed order', async () => {
-    await inScratchSchema(async (tx) => {
+    await inScratch(async (tx) => {
       await migrate(tx);
 
       expect(await stored(tx)).toEqual(
@@ -122,7 +107,7 @@ describe.skipIf(!databaseReachable)('migration 0011 — the statement', () => {
   });
 
   it('is idempotent — a second run adds nothing', async () => {
-    await inScratchSchema(async (tx) => {
+    await inScratch(async (tx) => {
       await migrate(tx);
       await migrate(tx);
 
@@ -131,7 +116,7 @@ describe.skipIf(!databaseReachable)('migration 0011 — the statement', () => {
   });
 
   it('keeps a hand-typed province exactly as the admin left it — name, fee and flag', async () => {
-    await inScratchSchema(async (tx) => {
+    await inScratch(async (tx) => {
       await handTyped(tx, { name: 'قم', fee: 1, isActive: false });
 
       await migrate(tx);
@@ -151,7 +136,7 @@ describe.skipIf(!databaseReachable)('migration 0011 — the statement', () => {
   ])(
     'recognises a province hand-typed with %s, rather than adding its look-alike',
     async (_label, typed, seeded) => {
-      await inScratchSchema(async (tx) => {
+      await inScratch(async (tx) => {
         await handTyped(tx, { name: typed, fee: 99_999 });
 
         await migrate(tx);
@@ -165,7 +150,7 @@ describe.skipIf(!databaseReachable)('migration 0011 — the statement', () => {
   );
 
   it('leaves a province that is not one of the 31 alone', async () => {
-    await inScratchSchema(async (tx) => {
+    await inScratch(async (tx) => {
       await handTyped(tx, { name: 'کیش', fee: 70_000 });
 
       await migrate(tx);

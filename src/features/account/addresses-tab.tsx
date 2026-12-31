@@ -63,7 +63,7 @@ const fromAddress = (a: AddressResponse): FormValues => ({
   recipientPhone: a.recipientPhone,
   provinceId: String(a.provinceId),
   city: a.city,
-  postalCode: a.postalCode,
+  postalCode: a.postalCode ?? '',
   addressLine: a.addressLine,
 });
 
@@ -131,9 +131,11 @@ export function AddressesTab({
                 <p className="text-muted-foreground text-sm">
                   {address.addressLine}
                 </p>
-                <p className="text-muted-foreground text-sm">
-                  کد پستی: {toPersianDigits(address.postalCode)}
-                </p>
+                {address.postalCode && (
+                  <p className="text-muted-foreground text-sm">
+                    کد پستی: {toPersianDigits(address.postalCode)}
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button
@@ -306,7 +308,7 @@ function AddressForm({
         />
         <TextField
           id="addr-postal"
-          label="کد پستی"
+          label="کد پستی (اختیاری)"
           value={form.postalCode}
           onChange={(v) => set('postalCode', v)}
           error={fieldErrors.postalCode}

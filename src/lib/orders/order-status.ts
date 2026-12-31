@@ -15,6 +15,7 @@
 // live in `src/logic/orders/state-machine.ts`, which imports `canTransition`
 // from here.
 import { z } from 'zod';
+import { trackingCodeSchema } from '@/lib/orders/tracking';
 import { optionalBoundedText, VISIBLE_CHAR } from '@/lib/validation/text';
 
 /**
@@ -86,7 +87,8 @@ export type PaymentStatus =
  * including a newly added one — to declare its outgoing edges (or none).
  *
  * Restock fires on any edge *into* `cancelled` or `failed`; the card-to-card
- * (`cod`) payment flips to `paid` on the edge into `shipped`. Those side effects
+ * (`cod`) payment, normally confirmed before shipping (`confirmPayment`),
+ * is settled on the edge into `delivered` if it is still pending. Those side effects
  * live with the CAS in `state-machine.ts`; this map only says which edges exist.
  */
 export const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> =
@@ -97,7 +99,9 @@ export const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> =
       ORDER_STATUSES.FAILED,
     ],
     // Never `paid`: a receipt is checked by a person after acceptance, and the
-    // card-to-card payment row flips only once that person ships the order.
+    // card-to-card payment row flips only when that person confirms the
+    // transfer («تأیید پرداخت», `confirmPayment`) — which the order's
+    // shipping waits for.
     [ORDER_STATUSES.AWAITING_RECEIPT]: [
       ORDER_STATUSES.PROCESSING,
       ORDER_STATUSES.CANCELLED,
@@ -176,6 +180,15 @@ export const OPEN_ORDER_STATUSES: readonly OrderStatus[] = [
   ORDER_STATUSES.AWAITING_RECEIPT,
 ];
 
+/**
+ * Whether the shopper may cancel an order in this status: an open one. The one
+ * rule `cancelByShopper` enforces under the order's lock and the account
+ * order page reads for «لغو سفارش». The server may still refuse an open order
+ * whose online payment is going through (`payment_pending`).
+ */
+export const isShopperCancellable = (status: OrderStatus): boolean =>
+  OPEN_ORDER_STATUSES.includes(status);
+
 // The domains as non-empty tuples, which is what both `pgEnum` (in
 // `src/db/schema/orders.ts`) and `z.enum` below require. The const objects are
 // non-empty by construction, so the tuple assertion is sound.
@@ -232,7 +245,7 @@ const RENDERS_AS_NOTHING =
  * The admin transition request body, shared by the route and the panel's
  * control so both validate one schema. `reason` is optional HERE — `{ to:
  * 'processing' }` is a whole request — and required for a cancel by the server
- * (`adminTransitionOrder`'s `reason_required`). A blank field becomes
+ * (`adminMoveOrder`'s `reason_required`). A blank field becomes
  * `undefined`, so a cancel submitted empty is refused rather than stored as an
  * empty reason a shopper would read.
  */
@@ -259,6 +272,13 @@ export const adminTransitionBodySchema = z.object({
         'Why the order is cancelled, shown to the customer. Required when `to` ' +
         'is `cancelled`; ignored otherwise.',
     }),
+  trackingCode: trackingCodeSchema.meta({
+    description:
+      "The post's tracking code, shown to the customer and sent in their SMS. " +
+      'Required when `to` is `shipped` on a post order; ignored otherwise. ' +
+      'Persian digits, spaces and dashes are folded away before it is checked.',
+    example: '123456789012345678901234',
+  }),
 });
 
 export type AdminTransitionBody = z.infer<typeof adminTransitionBodySchema>;

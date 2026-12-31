@@ -48,7 +48,7 @@ export function RoutineSection({
           <span className="text-accent-strong mb-3 inline-block text-sm font-medium">
             {content.eyebrow}
           </span>
-          <h2 className="text-4xl font-black">{content.headline}</h2>
+          <h2 className="text-4xl font-semibold">{content.headline}</h2>
         </div>
 
         <div className="flex flex-col items-start gap-8 lg:flex-row">

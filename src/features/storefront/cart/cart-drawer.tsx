@@ -74,10 +74,11 @@ export function CartDrawer({ className }: { className?: string }) {
       <dialog
         // The panel below is `h-full`, which the hook's backdrop click needs.
         {...dialogProps}
-        // Pinned to the start edge — the right, in RTL — full height, undoing
-        // the UA's centred-box defaults. Logical `start-0` keeps it correct in
-        // both directions.
-        className="bg-background fixed inset-y-0 start-0 m-0 h-full max-h-none w-full max-w-none border-0 p-0 shadow-lg backdrop:bg-black/50 sm:w-120"
+        // Pinned to the end edge — the left, in RTL, beside the cart button —
+        // full height, undoing the UA's centred-box defaults. `start-auto`
+        // undoes the UA's `inset-inline-start: 0`, which would otherwise win over
+        // `end-0`. Logical properties keep it correct in both directions.
+        className="bg-background fixed inset-y-0 start-auto end-0 m-0 h-full max-h-none w-full max-w-none border-0 p-0 shadow-lg backdrop:bg-black/50 sm:w-120"
         aria-label="سبد خرید"
       >
         <div className="flex h-full flex-col">

@@ -114,10 +114,18 @@ the Figma file it was exported from:
   family member (`variant_of`) points at it — both foreign keys restrict — and
   deactivates it otherwise; the server decides under the product's row lock
   (`src/logic/admin/product-removal.ts`) and answers which it did.
+- **An order number is six random digits, never a count** (Benyamin,
+  2026-11-01): the database draws it from `src/lib/orders/order-number.ts`'s
+  range and `OrderDao.create` draws again on a clash, in a savepoint so the
+  checkout survives. Orders from before keep their serial numbers.
 - **Order items snapshot** title/SKU/unit price; shipping fee is snapshotted on
   the order — 0 for a courier order («ارسال با پیک», Tehran only, paid to the
   courier on delivery; `src/lib/orders/delivery-method.ts`). Orders move
-  through an explicit state machine. Oversell prevention is one atomic
+  through an explicit state machine (`transitionOrder`,
+  `src/logic/orders/state-machine.ts`), and every move a person or a sweep
+  makes is one named command in `src/logic/orders/lifecycle.ts`, which owns
+  its lock, guards, payment flip and after-commit SMS; routes only map its
+  outcome. The Zarinpal edges stay in `src/logic/payments/`. Oversell prevention is one atomic
   `UPDATE … WHERE stock >= qty RETURNING`.
 - **Payments** are keyed by gateway authority id; verification is server-side and
   idempotent (Zarinpal redirect → callback → verify; no webhooks).
@@ -131,7 +139,7 @@ the Figma file it was exported from:
   checkout, whose button becomes «ارسال دوباره رسید» for that same order —
   once the create has answered 2xx nothing sends a second create or mints
   another Idempotency-Key
-  (`src/features/checkout/checkout-form.receipt.test.tsx`). That retry lives
+  (`src/features/checkout/use-checkout-submission.ts`, pinned by its test). That retry lives
   in the page, so `/checkout` resumes it from the server after a reload: the
   shopper's latest order still waiting, or the one `?resume=<id>` names,
   owner-checked (`findResumableReceiptOrder`) — past the wait too, until the
@@ -145,10 +153,32 @@ the Figma file it was exported from:
   started in `src/instrumentation.ts`; nothing to configure; the wait is
   `RECEIPT_WAIT_MS` in `src/lib/orders/receipt.ts`). The admin checks
   the receipt and ships, or cancels — every admin cancel carries a reason the
-  shopper reads. Shipping is the admin's word that the receipt checked out:
-  the receipt reads «تأیید شد» and the payment row flips to `paid` in the same
-  move (`transitionOrder`), so revenue counts the order from then; delivery
-  settles one shipped before that rule.
+  shopper reads. «تأیید پرداخت» is the admin's word that the receipt checked
+  out (`src/logic/orders/lifecycle.ts`; accepting a waiting order by
+  hand says the same): the payment row flips to `paid`, the receipt reads
+  «تأیید شد» and revenue counts the order from then. Shipping waits for it
+  (`payment_unconfirmed`); `transitionOrder` still settles a payment left
+  pending by an order shipped before that rule. A cancel after the confirm
+  stays allowed (Benyamin, 2026-10-31): the receipt keeps «تأیید شد» and the
+  admin's payment card raises «نیاز به بازپرداخت دستی», as it does for any
+  paid payment on a cancelled order (`getAdminOrder`).
+- **The shopper hears two stages, by SMS and on their order page.** Only
+  the admin's accept says «پرداختی شما تأیید شد» (Benyamin, 2026-10-31): a
+  `processing` order with no paid payment reads «رسید دریافت شد، در انتظار
+  بررسی» (`orderStageBadge`, reading the order stage of
+  `src/lib/orders/order-stage.ts`), and the `order-confirmed` SMS goes out
+  on «تأیید پرداخت», on a hand accept, and on a Zarinpal order moved
+  `paid → processing` — never at a receipt upload or a gateway verify. An
+  order still `processing` at the release first hears it when confirmed.
+  A post order shipped reads
+  «تحویل پست داده شد» and sends `order-shipped` with the post's tracking code,
+  which the admin must enter to ship it (`src/lib/orders/tracking.ts`, stored
+  by the same CAS as `orders.tracking_code`). A courier order ships on one
+  tap, reads «تحویل پیک داده شد» and gets no shipped SMS. Both SMS go to the
+  account holder after commit and never reject
+  (`src/logic/orders/notify-customer.ts`); each is skipped while its SMS.ir
+  template id is unset. «شناسه پرداخت» is `paymentReference`: Zarinpal's ref
+  id, or ten digits derived from a card-to-card payment's uuid — never stored.
 - **A receipt is unlisted, not private.** Receipts live under `receipts/` in
   the same public bucket as the photos (Benyamin's decision, 2026-10-06), so
   what keeps one out of sight is that its URL never exists in the app:
@@ -157,6 +187,22 @@ the Figma file it was exported from:
   readers are the authenticated routes (the order's owner, 404 to any other
   customer; an admin), answering `private, no-store`; render one with a plain
   `<img>` on that route, never `next/image`.
+- **A sale campaign prices products by writing them** (`Story - Black Friday
+  Campaign`, Benyamin 2026-11-21). The admin's «کمپین حراج»
+  (`/admin-panel/campaign`) gives each picked product its own sale price:
+  saving writes `price` = sale and `old_price` = the price it had, snapshotted
+  ONCE in `campaign_products` and never re-taken; dropping it or «پایان کمپین»
+  puts the snapshot back (`src/logic/admin/campaign.ts`). Checkout knows
+  nothing of campaigns. Prices are live from the save — only the home banner
+  and `/sale` follow the window (start inclusive, end exclusive, Tehran wall
+  clock at a fixed +03:30, `src/lib/campaign/campaign.ts`; either end may be
+  blank, so the same campaign runs as an always-on discount, its badge and
+  countdown each the admin's to switch off) — and while a
+  product is on the campaign its price is the campaign's: the product API
+  answers a price edit with 409 (`ProductOnSaleError`, under the row lock).
+  **A discount code skips every sale-priced line** (any `old_price`, campaign
+  or not): its percent, its fixed amount's clamp and its minimum are measured
+  on the other lines (`discountableSubtotal`), in the preview and the order.
 - **Cart is client-side** (localStorage) until checkout; the server re-prices and
   validates at order creation.
 - **Rate limits**: every `/api/*` route is budgeted per caller per minute by
@@ -423,3 +469,11 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

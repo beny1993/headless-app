@@ -1,4 +1,5 @@
 import { requireAdmin } from '@/lib/auth/session';
+import { OrderNumber } from '@/components/order-number';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -13,7 +14,7 @@ import {
   formatToman,
   toPersianDigits,
 } from '@/lib/format';
-import { orderStatusBadge } from '@/lib/orders/order-status-display';
+import { orderStageBadge } from '@/lib/orders/order-status-display';
 import { getAdminUser } from '@/logic/users/get-admin-user';
 import { PetFacts } from '@/features/account/pet-facts';
 import { PaymentRow } from '@/features/admin-panel/orders/order-detail-rows';
@@ -116,7 +117,7 @@ export default async function AdminUserDetailPage({
             ) : (
               <div className="divide-border divide-y">
                 {orders.map((order) => {
-                  const badge = orderStatusBadge(order.status);
+                  const badge = orderStageBadge(order);
                   return (
                     <Link
                       key={order.id}
@@ -126,7 +127,7 @@ export default async function AdminUserDetailPage({
                     >
                       <div>
                         <p className="nums text-sm font-medium">
-                          سفارش #{toPersianDigits(order.orderNo)}
+                          سفارش <OrderNumber orderNo={order.orderNo} />
                         </p>
                         <p className="text-muted-foreground text-xs">
                           {formatJalali(order.createdAt)}
@@ -173,9 +174,11 @@ export default async function AdminUserDetailPage({
                     <p className="text-muted-foreground break-words">
                       {address.addressLine}
                     </p>
-                    <p className="text-muted-foreground nums">
-                      کد پستی: {toPersianDigits(address.postalCode)}
-                    </p>
+                    {address.postalCode && (
+                      <p className="text-muted-foreground nums">
+                        کد پستی: {toPersianDigits(address.postalCode)}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

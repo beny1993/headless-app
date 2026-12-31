@@ -46,9 +46,11 @@ const ORDER: OrderSummaryRow = {
   orderNo: 101,
   status: ORDER_STATUSES.PAID,
   paymentMethod: PAYMENT_METHODS.ZARINPAL,
+  deliveryMethod: 'post',
   total: 250_000,
   createdAt: CREATED,
   itemCount: 1,
+  isPaid: false,
 };
 
 const ADDRESS: AddressWithProvince = {

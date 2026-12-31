@@ -38,7 +38,12 @@ import { OrderFixtures } from '@/db/order-test-fixtures';
 import type { CheckoutInput } from '@/lib/checkout/checkout-input';
 import { VARS } from '@/lib/utils/env';
 
-const mocks = vi.hoisted(() => ({ notify: vi.fn() }));
+const mocks = vi.hoisted(() => ({ notify: vi.fn(), customer: vi.fn() }));
+
+// The shopper's own SMS fire from the same two hook sites; a recorder too.
+vi.mock('@/logic/orders/notify-customer', () => ({
+  notifyCustomer: mocks.customer,
+}));
 
 // Partial: `notifiesOnSettle` stays real, because the settle hook's decision is
 // the thing under test. Only the send is stubbed out.
@@ -64,8 +69,8 @@ const { ShippingRateDao } = await importWithDb(
 const { uploadReceipt } = await importWithDb(
   () => import('@/logic/orders/receipts'),
 );
-const { adminTransitionOrder } = await importWithDb(
-  () => import('@/logic/orders/admin-transition'),
+const { adminMoveOrder } = await importWithDb(
+  () => import('@/logic/orders/lifecycle'),
 );
 
 /** A real JPEG header, padded: the receipt the shopper uploads. */
@@ -224,16 +229,21 @@ describe.skipIf(!databaseReachable)('the new-order alert hooks', () => {
 
       expect(mocks.notify).toHaveBeenCalledTimes(1);
       expect(mocks.notify).toHaveBeenCalledWith(order.id);
+      // …but the shopper hears nothing yet: «پرداختی شما تأیید شد» waits
+      // for the admin to check this receipt (confirmPayment).
+      expect(mocks.customer).not.toHaveBeenCalled();
     });
 
     it('says nothing for a later receipt — the order was accepted already', async () => {
       const order = await waitingOrder();
       await uploadReceipt(order.id, order.userId, jpeg(), 'image/jpeg');
       mocks.notify.mockClear();
+      mocks.customer.mockClear();
 
       await uploadReceipt(order.id, order.userId, jpeg(), 'image/jpeg');
 
       expect(mocks.notify).not.toHaveBeenCalled();
+      expect(mocks.customer).not.toHaveBeenCalled();
     });
 
     it('says nothing when an admin accepts a waiting order by hand', async () => {
@@ -241,8 +251,7 @@ describe.skipIf(!databaseReachable)('the new-order alert hooks', () => {
       const order = await waitingOrder();
 
       expect(
-        (await adminTransitionOrder(order.id, ORDER_STATUSES.PROCESSING))
-          .outcome,
+        (await adminMoveOrder(order.id, ORDER_STATUSES.PROCESSING)).outcome,
       ).toBe('ok');
 
       expect(mocks.notify).not.toHaveBeenCalled();
@@ -251,11 +260,9 @@ describe.skipIf(!databaseReachable)('the new-order alert hooks', () => {
     it('says nothing when an admin cancels a waiting order', async () => {
       const order = await waitingOrder();
 
-      await adminTransitionOrder(
-        order.id,
-        ORDER_STATUSES.CANCELLED,
-        'رسیدی نرسید',
-      );
+      await adminMoveOrder(order.id, ORDER_STATUSES.CANCELLED, {
+        reason: 'رسیدی نرسید',
+      });
 
       expect(mocks.notify).not.toHaveBeenCalled();
     });
@@ -269,6 +276,8 @@ describe.skipIf(!databaseReachable)('the new-order alert hooks', () => {
 
       expect(mocks.notify).toHaveBeenCalledTimes(1);
       expect(mocks.notify).toHaveBeenCalledWith(order.id);
+      // The shopper's «تأیید شد» waits for the admin to accept the order.
+      expect(mocks.customer).not.toHaveBeenCalled();
     });
 
     it('says nothing when the shopper cancelled at the gateway', async () => {
@@ -277,6 +286,7 @@ describe.skipIf(!databaseReachable)('the new-order alert hooks', () => {
       expect(await handleCallback(payment, 'NOK', stubClient())).toBe('failed');
 
       expect(mocks.notify).not.toHaveBeenCalled();
+      expect(mocks.customer).not.toHaveBeenCalled();
     });
 
     it('says nothing when verify refuses the payment', async () => {

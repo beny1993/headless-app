@@ -122,7 +122,7 @@ export function Footer({
               />
               <p
                 aria-hidden="true"
-                className="text-xl font-black tracking-tight text-white"
+                className="text-xl font-bold tracking-tight text-white"
               >
                 {content.brand}
               </p>

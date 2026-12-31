@@ -28,11 +28,12 @@ head's chip reading «ناموجود», its chips carrying the shopper to a sibl
 own slug and the cart line naming that member; checkout by card to card —
 «ثبت سفارش» locked until the transfer's screenshot is attached, the checkout
 page free of ASCII digits once it is, the order accepted on landing
-(«سفارش ثبت شد!», «در حال پردازش», the receipt's thumbnail rendered with its
+(«سفارش ثبت شد!», «رسید دریافت شد، در انتظار بررسی» and never «پرداختی شما
+تأیید شد» before the admin confirms, the receipt's thumbnail rendered with its
 Jalali upload time), Jalali date and `format.ts`-formatted numbers on the
 result page, the receipt's URL answering the shopper 200 `private, no-store`
 and a request with no session exactly 401 (both probed with `request.get`),
-the order in `/account` reading «در حال پردازش», both order pages showing
+the order in `/account` reading «رسید دریافت شد، در انتظار بررسی», both order pages showing
 only the receipt — no upload box, no card numbers — and the line's product
 photo; a screenshot whose upload is cut keeping the shopper on the checkout,
 where «ارسال دوباره رسید» resends it to the same order, then accepted; a
@@ -43,11 +44,19 @@ squeezed into a column beside its buttons, and its stock coming back — and
 through the mock Zarinpal gateway (paid, and failed → the order's own page
 offering the retry too, under a banner whose title stays on one line at both
 widths → back on the result page, retry → paid); a Tehran order sent
-«ارسال با پیک» with no shipping fee, carrying a two-line «توضیحات سفارش»
+«ارسال با پیک» with no shipping fee and its optional postal code left blank —
+no «کد پستی» line on the account or admin order page — carrying a two-line «توضیحات سفارش»
 note that the result page, the account order page and the admin's order page
-all read back trimmed with its line break kept. Admin: anonymous visitors and
+all read back trimmed with its line break kept, then confirmed and shipped by
+the admin on one tap with no tracking code asked for or shown. Admin: anonymous visitors and
 customers turned away; the dashboard figures; an order whose receipt the admin
-sees before shipping it; one whose screenshot upload the spec cuts with
+sees before shipping it — its card-to-card payment carrying a ten-digit
+«شناسه پرداخت» and no Zarinpal rows, the order reading «رسید دریافت شد، در
+انتظار بررسی» to admin and shopper with no ship offered until «تأیید پرداخت»,
+which turns both to «پرداختی شما تأیید شد», the ship refused without the post's
+tracking code (focus back in the field), then shipped with one typed in
+Persian digits, the shopper's page reading «تحویل پست داده شد», the code in
+ASCII with its post-tracking link and the same «شناسه پرداخت»; one whose screenshot upload the spec cuts with
 `page.route` — the checkout staying with «ارسال دوباره رسید», its result page
 (reached by «مشاهده سفارش») saying it is not accepted yet, never
 «سفارش ثبت شد!», and the account order page saying so too, neither offering an
@@ -86,7 +95,19 @@ family's members each listed and named by their own label, the head's
 «زیرمجموعه‌ی» select disabled because it has members and a member's live
 (read-only, so it runs at both widths and leaves nothing behind); a discount
 code a shopper redeems,
-then cannot once it is switched off; a shipping rate that checkout then
+then cannot once it is switched off; a sale campaign (`campaign.spec.ts`,
+both widths) an admin sets up with two `e2e-…` products, each given its own
+sale price — one typed in Persian digits — and a badge, whose home banner names the
+biggest percent and leads the shopper to `/sale` (`noindex, follow`), the two
+cards in the admin's order with their own «٪N تخفیف», a discount code refused
+on a cart of sale items with the sale price still the one checkout shows, the
+product form's price read-only while the campaign owns it, then «پایان کمپین»
+putting the prices back, the banner gone and `/sale` landing on `/shop`,
+and a campaign of one product more than a `/sale` page, saved through the
+API, that the admin lists whole and `/sale` pages (the last card alone on
+page two, and on any page past the end), and an always-on sale (no dates, no
+badge, the countdown switched off) that the admin reads as live and the
+shopper sees with no badge, no end date and no timer; a shipping rate that checkout then
 charges, and one fee applied to every province at once (a dot-grouped
 `25.000` refused at the field before any confirm, then cancelled at the
 confirm, then confirmed) that checkout then charges; a province an admin adds, that checkout and the address book then
@@ -104,8 +125,9 @@ none after, the arrow keys leaving focus on the grip that moved, then listed
 so by the reopened editor and led with by the strip; the users area — its two
 customer counts formatted, the new-this-month one read again, the same, off the
 dashboard's tile, the run's customer on the first page, a search by the number
-they typed (`0999…`, stored `+98…`) listing exactly their row, their account
-page, with the sidebar's «کاربران» lit on both, opening one of their orders,
+they typed (`0999…`, stored `+98…`) listing exactly their row, named — never
+«بدون نام» — after the recipient their first order typed, their account page
+headed by that name, with the sidebar's «کاربران» lit on both, opening one of their orders,
 whose «مشاهده حساب سفارش‌دهنده» leads back to that same account — and
 anonymous visitors and customers turned away from the list and a detail page.
 How pages arrive (`streaming.spec.ts`): the shop's
@@ -122,7 +144,12 @@ canonical, share card and `Organization`; a category shelf named by its category
 tab, its heading and its share card, its breadcrumb leading back to the whole
 shop with the slashes hidden from screen readers; a sorted view of it (still
 described by its shelf), a search and a page past the end kept out of the
-index with no canonical; and the about page's canonical and share card. Every
+index with no canonical; the about page's canonical and share card; and a
+product an admin gives other names («نام‌های دیگر», typed with both commas and
+a repeat), stored as one line, found by the shop's search box under one of
+them, its page printing them under the heading and naming them as the
+`Product`'s `alternateName` (`alternate-names.spec.ts`, both widths, deleted
+at the end). Every
 page a spec opens is also checked for console errors, failed requests and requests to any host but the app's own (the `test`
 fixture in `e2e/support.ts`). QA runs it instead of re-walking those flows and
 drives the browser only for a story's new behaviour.
@@ -151,10 +178,10 @@ drives the browser only for a story's new behaviour.
   until `pnpm dev` or a build rewrites it, so deleting `.next-e2e` by hand
   breaks `pnpm type-check` until one of them runs, as deleting `.next` does.
 - **Checkout is rate-capped per account** (`MAX_ORDERS_PER_WINDOW` in
-  `src/logic/checkout/create-order.ts`, 30 orders an hour, any status). One
-  run's throwaway customer places 28 across both viewports (`checkout` 12,
-  `courier` 2, `admin` 8, `admin-users` 2, `admin-settings` 2, `admin-catalog` 2 at 1280px
-  only), so a spec that adds checkouts eats into that headroom — raise the
+  `src/logic/checkout/create-order.ts`, 40 orders an hour, any status). One
+  run's throwaway customer places 31 across both viewports (`checkout` 12,
+  `courier` 2, `admin` 9 — its hand-accept walk at 1280px only — `admin-users`
+  2, `admin-settings` 2, `admin-catalog` 2 at 1280px only), so a spec that adds checkouts eats into that headroom — raise the
   constant before the suite trips it with a 422 mid-run.
 - **A card-to-card order is open until its receipt arrives.** The open-order
   cap (`MAX_OPEN_ORDERS`, five per account) counts `awaiting_receipt` as well
@@ -175,8 +202,8 @@ drives the browser only for a story's new behaviour.
   for the whole machine, so a run started within a minute of the last one
   waits about a minute.
 - **What a run leaves in the dev database:** two throwaway `0999…` accounts,
-  the 28 orders counted under «Checkout is rate-capped per account» (none left
-  open: the admin spec's waiting one is cancelled by the admin, the checkout
+  the 31 orders counted under «Checkout is rate-capped per account» (none left
+  open: the admin spec's waiting ones are accepted or cancelled by the admin, the checkout
   spec's cut one by the shopper, and the users spec's, the pager's, the
   discount's, the ordered product's, the courier one and the saved card's — accepted at
   checkout — by `closeOrder`),
@@ -188,6 +215,9 @@ drives the browser only for a story's new behaviour.
   append-only, so nothing deletes them), one inactive `e2e-…` product with no
   photo, kept for the order a shopper placed on it (the catalog spec's other
   product, given three photos, is deleted with its files at the end), one
+  switched-off `E2E…` discount code per width from the campaign spec (whose
+  products are all deleted and whose campaign is left switched off with no
+  products — it ends whatever campaign was running when it starts), one
   switched-off `E2E…` discount code and one
   inactive «استان آزمایشی …»
   province with the customer's address on it — those three specs run at 1280px
@@ -258,7 +288,7 @@ tracker loaded and check it still swaps the page in place — the bucket refusin
 an anonymous listing, which is what keeps receipts unlisted (the suite runs the
 local driver; `pnpm verify-s3` checks the live bucket, docs/DEPLOY.md §3), a checkout whose answer is lost followed
 by a reload that resends the same order (the client's resend is
-component-tested in `src/features/checkout/checkout-form.key.test.tsx`, the
+tested in `src/features/checkout/use-checkout-submission.test.ts`, the
 server's replay in `src/logic/checkout/create-order.idempotency.integration.test.ts`),
 an add pressed between the product page's hydration commit and the cart
 drawer's subscription (a window one task wide, which no ordinary step lands in;

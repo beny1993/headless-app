@@ -45,7 +45,7 @@ export function FeaturedStorySection({
             <span className="text-accent-on-dark mb-4 text-sm font-medium tracking-wide">
               {content.eyebrow}
             </span>
-            <h2 className="mb-5 text-3xl leading-tight font-black whitespace-pre-line text-white lg:text-4xl">
+            <h2 className="mb-5 text-3xl leading-tight font-semibold whitespace-pre-line text-white lg:text-4xl">
               {content.headline}
             </h2>
             <p className="mb-8 leading-relaxed whitespace-pre-line text-white/70">

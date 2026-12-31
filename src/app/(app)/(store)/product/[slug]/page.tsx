@@ -24,11 +24,13 @@ import { Spec } from '@/features/storefront/product/spec-row';
 import { StockNotice } from '@/features/storefront/product/stock-notice';
 import { VariantChips } from '@/features/storefront/product/variant-chips';
 import { SHOP_TITLE } from '@/features/storefront/shop/shop-metadata';
+import { splitAlternateNames } from '@/lib/catalog/alternate-names';
 import { formatPetTypes, productSlugSchema } from '@/lib/catalog/product-query';
 import { displayTitle } from '@/lib/catalog/variant';
 import type { ProductDetail } from '@/db/schema/catalog';
 import { PATHS, productPath, shopPath } from '@/lib/constant/paths';
-import { formatToman } from '@/lib/format';
+import { discountPercent } from '@/lib/campaign/campaign';
+import { formatPercent, formatToman } from '@/lib/format';
 import { breadcrumbJsonLd } from '@/lib/seo';
 import {
   storefrontCategories,
@@ -115,6 +117,8 @@ export default async function ProductDetailPage({ params }: Params) {
     (id) => categories.filter((row) => row.id === id),
   );
   const state = availability(product.stock);
+  const percent = discountPercent(product.price, product.oldPrice);
+  const alternateNames = splitAlternateNames(product.alternateNames);
 
   // One trail for the nav and for its structured data, so the markup Google
   // reads can never name a crumb the page does not show. The last crumb is
@@ -196,6 +200,14 @@ export default async function ProductDetailPage({ params }: Params) {
             <h1 className="mb-3 text-3xl leading-tight font-black">
               {displayTitle(product)}
             </h1>
+            {/* Beside the heading rather than in the «مشخصات» tab: only the
+                open tab is rendered, and these are the words a shopper — and
+                a search engine — matches this page by. */}
+            {alternateNames.length > 0 && (
+              <p className="text-muted-foreground -mt-1 mb-3 text-sm">
+                نام‌های دیگر: {alternateNames.join('، ')}
+              </p>
+            )}
             {product.benefit && (
               <p className="text-success-strong mb-4 flex items-center gap-1.5 text-sm">
                 <Check size={14} className="shrink-0" aria-hidden="true" />
@@ -216,6 +228,12 @@ export default async function ProductDetailPage({ params }: Params) {
                 {product.oldPrice && (
                   <span className="text-muted-foreground text-lg line-through">
                     {formatToman(product.oldPrice)}
+                  </span>
+                )}
+                {/* The card's badge, said again here so the two agree. */}
+                {percent !== null && (
+                  <span className="bg-accent-strong rounded-full px-2.5 py-1 text-xs font-medium text-white">
+                    {formatPercent(percent / 100)} تخفیف
                   </span>
                 )}
               </div>

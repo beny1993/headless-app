@@ -2,7 +2,7 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProductCard } from './product-card';
 import type { ProductCard as ProductCardRow } from '@/db/schema/catalog';
-import { formatToman } from '@/lib/format';
+import { formatPercent, formatToman } from '@/lib/format';
 import { productPath } from '@/lib/constant/paths';
 
 const standalone: ProductCardRow = {
@@ -13,6 +13,7 @@ const standalone: ProductCardRow = {
   brand: null,
   description: null,
   benefit: null,
+  alternateNames: null,
   searchText: '',
   price: 185_000,
   oldPrice: 210_000,
@@ -79,6 +80,30 @@ describe('ProductCard price visibility', () => {
     },
   );
 
+  it('shows a sold-out product’s photo in full colour, marked unavailable by its badge', () => {
+    const product = {
+      ...standalone,
+      images: [
+        {
+          id: 'image-id',
+          productId: standalone.id,
+          objectKey: 'products/cat-dry-food.jpg',
+          sortOrder: 0,
+          createdAt: new Date(0),
+        },
+      ],
+    };
+    const { container, getByText } = render(<ProductCard product={product} />);
+
+    const photo = container.querySelector('img');
+    expect(photo).not.toBeNull();
+    // Shoppers still want to see the goods (Benyamin, 2026-11-02): no
+    // washed-out or greyed photo — the badge and the X say it is unavailable.
+    expect(photo!.className).not.toMatch(/grayscale|opacity-|saturate-/);
+    expect(getByText('ناموجود')).toBeTruthy();
+    expect(container.querySelector('button')).toBeNull();
+  });
+
   it('shows the buyable family price and opens the sibling even when its head is sold out', () => {
     const product = {
       ...standalone,
@@ -105,6 +130,22 @@ describe('ProductCard price visibility', () => {
     ).toBe(productPath(product.familyOpenSlug));
   });
 
+  it('keeps the plain «تخفیف» badge for a discount under the percent threshold', () => {
+    const product = {
+      ...standalone,
+      stock: 4,
+      familyInStock: true,
+      price: 200_000,
+      familyMinPrice: 200_000,
+      oldPrice: 205_000,
+    };
+    const { getByText, queryByText } = render(
+      <ProductCard product={product} />,
+    );
+    expect(getByText('تخفیف')).toBeTruthy();
+    expect(queryByText(/٪/)).toBeNull();
+  });
+
   it('shows a stocked standalone product’s current price, previous price and add action', () => {
     const product = { ...standalone, stock: 4, familyInStock: true };
     const { container, getByRole, getByText } = render(
@@ -113,7 +154,8 @@ describe('ProductCard price visibility', () => {
 
     expect(container.textContent).toContain(formatToman(product.price));
     expect(container.textContent).toContain(formatToman(product.oldPrice!));
-    expect(getByText('تخفیف')).toBeTruthy();
+    // 210,000 → 185,000 is 11.9%: the badge says the floor, never more.
+    expect(getByText(`${formatPercent(0.11)} تخفیف`)).toBeTruthy();
     expect(
       getByRole('button', { name: `افزودن ${product.title} به سبد خرید` }),
     ).toBeTruthy();

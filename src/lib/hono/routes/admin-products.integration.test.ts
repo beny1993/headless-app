@@ -529,6 +529,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
           slug: renamed,
           sku: 'CLIENT-CHOSEN',
           expectedStock: 12,
+          expectedPrice: 2_450_000,
+          expectedOldPrice: 2_900_000,
         }),
       );
       expect(res.status).toBe(200);
@@ -560,6 +562,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
         await json(apiAdminProductPath(product.id), 'PUT', {
           ...body(category),
           expectedStock: 3,
+          expectedPrice: 100_000,
+          expectedOldPrice: null,
           title: 'عنوان تازه',
           price: 555_000,
           oldPrice: null,
@@ -569,6 +573,40 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
       if (envelope.status !== 'success') throw new Error(envelope.message);
       expect(envelope.data.title).toBe('عنوان تازه');
       expect(envelope.data.price).toBe(555_000);
+    });
+
+    it('stores the other names as one canonical line, and clears them', async () => {
+      const category = await makeCategory();
+      asAdmin();
+      const created = await parse<{
+        id: string;
+        alternateNames: string | null;
+      }>(
+        await json(
+          API_PATHS.ADMIN_PRODUCTS,
+          'POST',
+          body(category, { alternateNames: ' بیوفلین ,BioFeline، biofeline ' }),
+        ),
+      );
+      if (created.body.status !== 'success') {
+        throw new Error(created.body.message);
+      }
+      expect(created.body.data.alternateNames).toBe('بیوفلین، BioFeline');
+
+      const { status, body: envelope } = await parse<{
+        alternateNames: string | null;
+      }>(
+        await json(apiAdminProductPath(created.body.data.id), 'PUT', {
+          ...body(category),
+          expectedStock: 12,
+          expectedPrice: 2_450_000,
+          expectedOldPrice: 2_900_000,
+          alternateNames: '',
+        }),
+      );
+      expect(status).toBe(200);
+      if (envelope.status !== 'success') throw new Error(envelope.message);
+      expect(envelope.data.alternateNames).toBeNull();
     });
 
     it('replaces the additional categories, and clears them on an empty list', async () => {
@@ -591,8 +629,12 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
           await json(apiAdminProductPath(product.id), 'PUT', {
             ...body(primary),
             slug: product.slug,
+            price: 100_000,
+            oldPrice: null,
             stock: 3,
             expectedStock: 3,
+            expectedPrice: 100_000,
+            expectedOldPrice: null,
             extraCategoryIds,
           }),
         );
@@ -621,6 +663,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
         ...body(category),
         stock: 15,
         expectedStock: product.stock,
+        expectedPrice: product.price,
+        expectedOldPrice: product.oldPrice,
       });
       expect(res.status).toBe(409);
       const [stored] = await testDb
@@ -630,12 +674,35 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
       expect(stored.stock).toBe(product.stock - 1);
     });
 
+    it('reports a price edit against a moved price as 409, and writes nothing', async () => {
+      const category = await makeCategory();
+      const product = await ProductDao.create(body(category));
+      await ProductDao.update(product.id, { price: 2_000_000, oldPrice: null });
+      asAdmin();
+      const res = await json(apiAdminProductPath(product.id), 'PUT', {
+        ...body(category),
+        price: 1_900_000,
+        oldPrice: null,
+        expectedStock: product.stock,
+        expectedPrice: product.price,
+        expectedOldPrice: product.oldPrice,
+      });
+      expect(res.status).toBe(409);
+      const [stored] = await testDb
+        .select()
+        .from(products)
+        .where(eq(products.id, product.id));
+      expect(stored.price).toBe(2_000_000);
+    });
+
     it('404s an unknown id', async () => {
       const category = await makeCategory();
       asAdmin();
       const res = await json(apiAdminProductPath(faker.string.uuid()), 'PUT', {
         ...body(category),
         expectedStock: 0,
+        expectedPrice: 1_000,
+        expectedOldPrice: null,
       });
       expect(res.status).toBe(404);
     });
@@ -655,6 +722,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
       const res = await json(apiAdminProductPath(product.id), 'PUT', {
         ...body(category),
         expectedStock: 3,
+        expectedPrice: 100_000,
+        expectedOldPrice: null,
         price: 200_000,
         oldPrice: 150_000,
       });
@@ -1418,6 +1487,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
         await json(apiAdminProductPath(head.id), 'PUT', {
           ...body(category, { variantLabel: '' }),
           expectedStock: head.stock,
+          expectedPrice: 2_450_000,
+          expectedOldPrice: 2_900_000,
         }),
       );
 
@@ -1466,6 +1537,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
         await json(apiAdminProductPath(head.id), 'PUT', {
           ...body(category, { variantLabel: 'لاوندر', isActive: false }),
           expectedStock: head.stock,
+          expectedPrice: 2_450_000,
+          expectedOldPrice: 2_900_000,
         }),
       );
 
@@ -1518,6 +1591,8 @@ describe.skipIf(!databaseReachable)('admin product API', () => {
             variantLabel: 'اقیانوس',
           }),
           expectedStock: member.stock,
+          expectedPrice: 2_450_000,
+          expectedOldPrice: 2_900_000,
         }),
       );
 

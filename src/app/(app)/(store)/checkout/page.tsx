@@ -3,10 +3,8 @@ import { z } from 'zod';
 import { AddressDao } from '@/db/dao/AddressDao';
 import { ShippingRateDao } from '@/db/dao/ShippingRateDao';
 import { SiteContentDao } from '@/db/dao/SiteContentDao';
-import {
-  CheckoutForm,
-  type ResumableOrder,
-} from '@/features/checkout/checkout-form';
+import { CheckoutForm } from '@/features/checkout/checkout-form';
+import type { ResumableOrder } from '@/features/checkout/use-checkout-submission';
 import { toSummaryLines } from '@/features/checkout/order-summary';
 import { toLocalIranPhone } from '@/lib/auth/phone';
 import { requireSession } from '@/lib/auth/session';

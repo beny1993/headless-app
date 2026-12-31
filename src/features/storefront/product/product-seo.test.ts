@@ -45,6 +45,7 @@ const product = (overrides: Partial<ProductForSeo> = {}): ProductForSeo => ({
   petTypes: [PET_TYPES.CAT],
   description: null,
   benefit: 'مناسب گوارش حساس',
+  alternateNames: null,
   price: 285_000,
   stock: 12,
   images: [
@@ -302,6 +303,25 @@ describe('productJsonLd', () => {
 
     expect(data).not.toHaveProperty('brand');
     expect(data).not.toHaveProperty('image');
+  });
+
+  it('names the other spellings a shopper searches by as `alternateName`', () => {
+    const data = productJsonLd(
+      product({ alternateNames: 'رویال کنین، Royal Canin Adult' }),
+      FLAT_FEES,
+    );
+
+    expect(data.alternateName).toEqual(['رویال کنین', 'Royal Canin Adult']);
+    expect(data.name).toBe('غذای خشک گربه بالغ');
+  });
+
+  it('sends no `alternateName` when the product has none', () => {
+    expect(productJsonLd(product(), FLAT_FEES)).not.toHaveProperty(
+      'alternateName',
+    );
+    expect(
+      productJsonLd(product({ alternateNames: ' ، , ' }), FLAT_FEES),
+    ).not.toHaveProperty('alternateName');
   });
 
   it('names a family member by its label', () => {

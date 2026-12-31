@@ -8,6 +8,9 @@ import {
   storefrontCategories,
   storefrontContent,
 } from '@/logic/storefront/cached-reads';
+import { loadLiveCampaign } from '@/logic/storefront/campaign';
+import { CampaignBanner } from '@/features/storefront/campaign/campaign-banner';
+import { CampaignTopBar } from '@/features/storefront/campaign/campaign-top-bar';
 import { CategoriesSection } from '@/features/storefront/home/categories';
 import { CommunitySection } from '@/features/storefront/home/community';
 import { FeaturedStorySection } from '@/features/storefront/home/featured-story';
@@ -46,10 +49,16 @@ export default async function HomePage() {
   // an admin save drops (`src/logic/storefront/cached-reads.ts`). A missing or
   // invalid content row resolves to its default, so an empty table renders
   // today's copy.
-  const [{ items }, categories, content] = await Promise.all([
+  //
+  // The sale campaign reads live as well: whether it shows depends on the
+  // clock, and its cards on price and stock (`src/logic/storefront/campaign.ts`).
+  // One `now` for the campaign's read and its countdown's first frame.
+  const now = new Date();
+  const [{ items }, categories, content, sale] = await Promise.all([
     ProductDao.list(),
     storefrontCategories(),
     storefrontContent(),
+    loadLiveCampaign(now),
   ]);
 
   // Saved destinations store catalog ids: resolve them once for every linked
@@ -90,8 +99,21 @@ export default async function HomePage() {
   return (
     <main>
       <JsonLd data={SITE_JSON_LD} />
+      {/* The live sale's strip on top of the hero; its full banner follows. */}
+      {sale && sale.cards.length > 0 && (
+        <CampaignTopBar campaign={sale.campaign} cards={sale.cards} />
+      )}
       {isVisible(content['home.hero']) && (
         <HeroSection content={content['home.hero']} targets={targets} />
+      )}
+      {/* Only while live, and only with something to show on `/sale`. */}
+      {sale && sale.cards.length > 0 && (
+        <CampaignBanner
+          campaign={sale.campaign}
+          cards={sale.cards}
+          now={now.getTime()}
+          variant="home"
+        />
       )}
       {isVisible(content['home.moments']) && (
         <LifeMomentsSection

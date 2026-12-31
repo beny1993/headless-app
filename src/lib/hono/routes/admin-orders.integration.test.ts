@@ -25,8 +25,20 @@ import { PET_TYPES, categories, products } from '@/db/schema/catalog';
 import { users } from '@/db/schema/auth';
 import { orders } from '@/db/schema/orders';
 import { databaseReachable, importWithDb, testDb } from '@/db/test-db';
-import { API_PATHS, apiAdminOrderTransitionsPath } from '@/lib/constant/paths';
+import {
+  API_PATHS,
+  apiAdminOrderConfirmPaymentPath,
+  apiAdminOrderTransitionsPath,
+} from '@/lib/constant/paths';
 import type { ApiResponse } from '@/lib/hono/envelope';
+import {
+  DELIVERY_METHODS,
+  type DeliveryMethod,
+} from '@/lib/orders/delivery-method';
+import {
+  TRACKING_CODE_MAX,
+  TRACKING_CODE_REQUIRED_MESSAGE,
+} from '@/lib/orders/tracking';
 import {
   adminNextStatuses,
   CANCELLATION_REASON_MAX,
@@ -140,12 +152,17 @@ describe.skipIf(!databaseReachable)('admin order API', () => {
   /** Seed one Zarinpal order directly in `status` (no walking the machine). */
   const seedOrder = async (
     status: OrderStatus,
-    method: PaymentMethod = PAYMENT_METHODS.ZARINPAL,
+    // Only a card-to-card order ever waits for a receipt.
+    method: PaymentMethod = status === ORDER_STATUSES.AWAITING_RECEIPT
+      ? PAYMENT_METHODS.COD
+      : PAYMENT_METHODS.ZARINPAL,
+    deliveryMethod: DeliveryMethod = DELIVERY_METHODS.POST,
   ) => {
     const order = await OrderDao.create({
       userId: createdUserIds[0],
       status,
       paymentMethod: method,
+      deliveryMethod,
       subtotal: 100_000,
       shippingFee: 50_000,
       total: 150_000,
@@ -160,6 +177,14 @@ describe.skipIf(!databaseReachable)('admin order API', () => {
       ],
     });
     createdOrderIds.push(order.id);
+    // A card-to-card order is born with its one pending payment row.
+    if (method === PAYMENT_METHODS.COD) {
+      await PaymentDao.create({
+        orderId: order.id,
+        method,
+        amount: order.total,
+      });
+    }
     return order;
   };
 
@@ -288,11 +313,13 @@ describe.skipIf(!databaseReachable)('admin order API', () => {
       async (from, to) => {
         const order = await seedOrder(from);
         asAdmin();
-        // Every request carries a reason, so a legal cancel is refused for the
-        // edge alone — never for the reason it now needs.
+        // Every request carries a reason and a tracking code, so a legal
+        // cancel or ship is refused for the edge alone — never for the field
+        // it now needs.
         const res = await json(apiAdminOrderTransitionsPath(order.id), 'POST', {
           to,
           reason: 'دلیل آزمایشی',
+          trackingCode: '123456789012345678901234',
         });
         const legal = adminNextStatuses(from).includes(to);
         expect(res.status).toBe(legal ? 200 : 400);
@@ -346,6 +373,114 @@ describe.skipIf(!databaseReachable)('admin order API', () => {
       if (body.status !== 'success') throw new Error(body.message);
       expect(body.data.status).toBe(ORDER_STATUSES.PROCESSING);
       expect(JSON.stringify(body)).not.toContain('SECRET_BLOB_MARKER');
+    });
+
+    describe('the post tracking code', () => {
+      const ship = (id: string, trackingCode?: string) =>
+        json(apiAdminOrderTransitionsPath(id), 'POST', {
+          to: ORDER_STATUSES.SHIPPED,
+          ...(trackingCode === undefined ? {} : { trackingCode }),
+        });
+
+      const rowOf = async (id: string) =>
+        (
+          await testDb
+            .select({ status: orders.status, code: orders.trackingCode })
+            .from(orders)
+            .where(eq(orders.id, id))
+            .limit(1)
+        )[0];
+
+      it.each([
+        ['no code', undefined],
+        ['a blank code', ''],
+        ['a code of spaces', '   '],
+      ])(
+        'refuses to ship a post order with %s — Persian, order untouched',
+        async (_, trackingCode) => {
+          // A paid Zarinpal order: nothing but the code stands in its way.
+          const order = await seedOrder(ORDER_STATUSES.PROCESSING);
+          asAdmin();
+          const { status, body } = await parse(
+            await ship(order.id, trackingCode),
+          );
+          expect(status).toBe(400);
+          expect(body).toEqual({
+            status: 'error',
+            message: TRACKING_CODE_REQUIRED_MESSAGE,
+          });
+          expect(await rowOf(order.id)).toEqual({
+            status: ORDER_STATUSES.PROCESSING,
+            code: null,
+          });
+        },
+      );
+
+      it.each([
+        ['letters that are not Latin', 'کد رهگیری'],
+        ['too few characters', '1234567'],
+        ['one past the cap', '1'.repeat(TRACKING_CODE_MAX + 1)],
+        ['a bidi control', `12345678${String.fromCharCode(0x202e)}9`],
+      ])('refuses a code with %s', async (_, trackingCode) => {
+        const order = await seedOrder(
+          ORDER_STATUSES.PROCESSING,
+          PAYMENT_METHODS.COD,
+        );
+        asAdmin();
+        expect((await ship(order.id, trackingCode)).status).toBe(400);
+        expect((await rowOf(order.id)).status).toBe(ORDER_STATUSES.PROCESSING);
+      });
+
+      it('stores the code folded to ASCII and answers with it', async () => {
+        const order = await seedOrder(
+          ORDER_STATUSES.PROCESSING,
+          PAYMENT_METHODS.ZARINPAL,
+        );
+        asAdmin();
+        const { status, body } = await parse<{ trackingCode: string | null }>(
+          await ship(order.id, '۱۲۳۴ ۵۶۷۸ ۹۰۱۲ ۳۴۵۶'),
+        );
+        expect(status).toBe(200);
+        if (body.status !== 'success') throw new Error(body.message);
+        expect(body.data.trackingCode).toBe('1234567890123456');
+        expect(await rowOf(order.id)).toEqual({
+          status: ORDER_STATUSES.SHIPPED,
+          code: '1234567890123456',
+        });
+      });
+
+      it('ships a courier order without one, and stores none even if sent', async () => {
+        for (const trackingCode of [undefined, '1234567890123456']) {
+          const order = await seedOrder(
+            ORDER_STATUSES.PROCESSING,
+            PAYMENT_METHODS.ZARINPAL,
+            DELIVERY_METHODS.COURIER,
+          );
+          asAdmin();
+          expect((await ship(order.id, trackingCode)).status).toBe(200);
+          expect(await rowOf(order.id)).toEqual({
+            status: ORDER_STATUSES.SHIPPED,
+            code: null,
+          });
+        }
+      });
+
+      it('ignores a code sent with any move but a ship', async () => {
+        const order = await seedOrder(
+          ORDER_STATUSES.AWAITING_RECEIPT,
+          PAYMENT_METHODS.COD,
+        );
+        asAdmin();
+        const res = await json(apiAdminOrderTransitionsPath(order.id), 'POST', {
+          to: ORDER_STATUSES.PROCESSING,
+          trackingCode: '1234567890123456',
+        });
+        expect(res.status).toBe(200);
+        expect(await rowOf(order.id)).toEqual({
+          status: ORDER_STATUSES.PROCESSING,
+          code: null,
+        });
+      });
     });
 
     describe('the cancellation reason', () => {
@@ -450,6 +585,124 @@ describe.skipIf(!databaseReachable)('admin order API', () => {
         { to: ORDER_STATUSES.PROCESSING },
       );
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe('POST /admin/orders/{id}/confirm-payment', () => {
+    const confirm = (id: string) =>
+      json(apiAdminOrderConfirmPaymentPath(id), 'POST');
+    const paymentStatusOf = async (id: string) =>
+      (await PaymentDao.listByOrder(id, testDb))[0]?.status;
+
+    it('answers 401 without a session and 403 to a customer, paying nothing', async () => {
+      const order = await seedOrder(
+        ORDER_STATUSES.PROCESSING,
+        PAYMENT_METHODS.COD,
+      );
+      anon();
+      expect((await confirm(order.id)).status).toBe(401);
+      asCustomer();
+      expect((await confirm(order.id)).status).toBe(403);
+      expect(await paymentStatusOf(order.id)).toBe(PAYMENT_STATUSES.PENDING);
+    });
+
+    it('confirms a processing card-to-card order and answers it with its payment paid', async () => {
+      const order = await seedOrder(
+        ORDER_STATUSES.PROCESSING,
+        PAYMENT_METHODS.COD,
+      );
+      asAdmin();
+      const { status, body } = await parse<{
+        status: string;
+        payments: { status: string }[];
+      }>(await confirm(order.id));
+      expect(status).toBe(200);
+      if (body.status !== 'success') throw new Error('expected success');
+      expect(body.data.status).toBe(ORDER_STATUSES.PROCESSING);
+      expect(body.data.payments.map((p) => p.status)).toEqual([
+        PAYMENT_STATUSES.PAID,
+      ]);
+      // A second tap is the same answer, not an error.
+      expect((await confirm(order.id)).status).toBe(200);
+    });
+
+    it('answers 400 for an order with nothing to confirm', async () => {
+      const waiting = await seedOrder(ORDER_STATUSES.AWAITING_RECEIPT);
+      const zarinpal = await seedOrder(ORDER_STATUSES.PROCESSING);
+      asAdmin();
+      expect((await confirm(waiting.id)).status).toBe(400);
+      expect((await confirm(zarinpal.id)).status).toBe(400);
+      expect(await paymentStatusOf(waiting.id)).toBe(PAYMENT_STATUSES.PENDING);
+    });
+
+    it('answers 404 for an unknown order and 400 for a non-uuid id', async () => {
+      asAdmin();
+      expect((await confirm(crypto.randomUUID())).status).toBe(404);
+      expect((await confirm('not-a-uuid')).status).toBe(400);
+    });
+
+    it('flags a manual refund on a confirmed card-to-card order cancelled afterwards', async () => {
+      const order = await seedOrder(
+        ORDER_STATUSES.PROCESSING,
+        PAYMENT_METHODS.COD,
+      );
+      asAdmin();
+      expect((await confirm(order.id)).status).toBe(200);
+      const { status, body } = await parse<{
+        status: string;
+        payments: { status: string; needsManualRefund: boolean }[];
+      }>(
+        await json(apiAdminOrderTransitionsPath(order.id), 'POST', {
+          to: ORDER_STATUSES.CANCELLED,
+          reason: 'ناموجود شد',
+        }),
+      );
+      expect(status).toBe(200);
+      if (body.status !== 'success') throw new Error('expected success');
+      expect(body.data.status).toBe(ORDER_STATUSES.CANCELLED);
+      expect(body.data.payments).toEqual([
+        expect.objectContaining({
+          status: PAYMENT_STATUSES.PAID,
+          needsManualRefund: true,
+        }),
+      ]);
+    });
+
+    it('flags no refund on a card-to-card order cancelled before its confirm', async () => {
+      const order = await seedOrder(
+        ORDER_STATUSES.PROCESSING,
+        PAYMENT_METHODS.COD,
+      );
+      asAdmin();
+      const { body } = await parse<{
+        payments: { needsManualRefund: boolean }[];
+      }>(
+        await json(apiAdminOrderTransitionsPath(order.id), 'POST', {
+          to: ORDER_STATUSES.CANCELLED,
+          reason: 'رسید معتبر نبود',
+        }),
+      );
+      if (body.status !== 'success') throw new Error('expected success');
+      expect(body.data.payments.map((p) => p.needsManualRefund)).toEqual([
+        false,
+      ]);
+    });
+
+    it('refuses to ship an unconfirmed card-to-card order (400), then ships it once confirmed', async () => {
+      const order = await seedOrder(
+        ORDER_STATUSES.PROCESSING,
+        PAYMENT_METHODS.COD,
+      );
+      asAdmin();
+      const ship = () =>
+        json(apiAdminOrderTransitionsPath(order.id), 'POST', {
+          to: ORDER_STATUSES.SHIPPED,
+          trackingCode: '123456789012345678901234',
+        });
+
+      expect((await ship()).status).toBe(400);
+      expect((await confirm(order.id)).status).toBe(200);
+      expect((await ship()).status).toBe(200);
     });
   });
 });

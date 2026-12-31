@@ -27,7 +27,7 @@ export type SentryIntegration = ReturnType<
  * A string comparison against a vendor constant, and the unit test cannot pin it
  * to the SDK's own value: `consoleIntegration` is exported only from the server
  * build, and the suite resolves `@sentry/nextjs` through its browser condition.
- * Verified by hand against @sentry/core 10.76.2
+ * Verified by hand against @sentry/core 10.78.0
  * (`build/cjs/integrations/console.js`: `const INTEGRATION_NAME = "Console"`).
  * Re-check it on a major SDK bump — a rename upstream turns the filter into a
  * no-op, and a no-op here means one-time codes on their way to Sentry.
@@ -57,7 +57,7 @@ export const withoutConsoleBreadcrumbs = (integrations: SentryIntegration[]) =>
 /**
  * What the SDK is allowed to collect on its own.
  *
- * Every category that can hold a customer's data is set explicitly; SDK 10.76.2
+ * Every category that can hold a customer's data is set explicitly; SDK 10.78.0
  * also has `graphQL`, `genAI` and `frameContextLines`, left at their defaults
  * (no GraphQL or AI client here, and context lines are our own source).
  * `dataCollection` is opt-*out*: passing the object at all — even `{}` —
@@ -163,13 +163,17 @@ export const sanitizeDatabaseError = (
  * Admin URLs without their query, wherever the SDK puts a URL on an error.
  *
  * The users search puts a customer's phone or name in an admin page's `?q=`.
- * `urlQueryParams: false` above only drops the separate `query_string`: the SDK
- * still sends the page URL whole as `request.url` (and as `Referer`), and
- * records navigations as breadcrumbs, query included. (Since SDK 10.76 its
+ * `urlQueryParams: false` above drops the separate `query_string` and the query
+ * of the `request.url` the request-data integration fills (`@sentry/core`
+ * `integrations/requestdata.js`), but the SDK still sends the `Referer` header
+ * whole, a `request.url` set any other way is left alone, and navigations are
+ * recorded as breadcrumbs, query included. (Since SDK 10.76 its
  * Node fetch and `http` breadcrumbs drop their query under that switch; the
  * filter does not lean on it.) And
- * `onRequestError` (`src/instrumentation.ts`) copies Next's `req.url`, query
- * included, into `contexts.nextjs.request_path`, with or without a `request`.
+ * `onRequestError` (`src/instrumentation.ts`) copies Next's `req.url` into
+ * `contexts.nextjs.request_path`, with or without a `request` — query
+ * included until SDK 10.78, which drops it there too under that switch; the
+ * filter does not lean on that either.
  */
 export const withoutAdminQuery = (
   event: Sentry.ErrorEvent,
@@ -207,7 +211,7 @@ export const withoutAdminQuery = (
 /**
  * The event without the HTTP request body the SDK attached to it.
  *
- * `httpBodies: []` above does not stop that: in SDK 10.76.2 the Node `Http`
+ * `httpBodies: []` above does not stop that: in SDK 10.78.0 the Node `Http`
  * integration records an incoming body read through `req.on('data')` without
  * consulting the list, and the request-data integration attaches it to every
  * event captured in that request, transactions as well as errors

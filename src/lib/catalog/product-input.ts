@@ -31,6 +31,11 @@ import {
   type PetType,
 } from './product-query';
 import { MAX_SLUG_LENGTH } from './sku';
+import {
+  joinAlternateNames,
+  MAX_ALTERNATE_NAMES,
+  splitAlternateNames,
+} from './alternate-names';
 import { VARIANT_LABEL_LIMIT, VARIANT_MESSAGES } from './variant';
 
 /**
@@ -41,6 +46,7 @@ export const PRODUCT_TEXT_LIMITS = {
   title: 150,
   brand: 100,
   benefit: 200,
+  alternateNames: 300,
   description: 5000,
 } as const;
 
@@ -80,6 +86,11 @@ export const PRODUCT_MESSAGES = {
   brandLength: tooLong('برند', PRODUCT_TEXT_LIMITS.brand),
   benefitLength: tooLong('جمله مزیت', PRODUCT_TEXT_LIMITS.benefit),
   descriptionLength: tooLong('توضیحات', PRODUCT_TEXT_LIMITS.description),
+  alternateNamesLength: tooLong(
+    'نام‌های دیگر',
+    PRODUCT_TEXT_LIMITS.alternateNames,
+  ),
+  alternateNamesMax: `حداکثر ${toPersianDigits(MAX_ALTERNATE_NAMES)} نام دیگر می‌توانی ثبت کنی.`,
   textChars: 'متن نویسه‌های نامعتبر دارد.',
   category: 'دسته‌بندی را انتخاب کن.',
   price: 'قیمت باید عددی صحیح و بزرگ‌تر از صفر باشد (تومان).',
@@ -202,6 +213,26 @@ export const productInputSchema = z
       PRODUCT_TEXT_LIMITS.benefit,
       PRODUCT_MESSAGES.benefitLength,
     ),
+    // Other spellings and names, comma-separated as typed; stored as the
+    // canonical «، »-joined line, so `,` and `،` and a repeat reach the column
+    // as one value. Capped in count as well as length: a product listed under a
+    // long run of names reads as keyword stuffing to a search engine.
+    alternateNames: optionalText(
+      PRODUCT_TEXT_LIMITS.alternateNames,
+      PRODUCT_MESSAGES.alternateNamesLength,
+    )
+      .refine(
+        (value) => splitAlternateNames(value).length <= MAX_ALTERNATE_NAMES,
+        { error: PRODUCT_MESSAGES.alternateNamesMax },
+      )
+      .transform((value) => joinAlternateNames(splitAlternateNames(value)))
+      // The cap again on the stored line: «a,b» is stored «a، b», a little
+      // longer, and the edit form would then refuse to save what it loaded.
+      .refine(
+        (value) =>
+          value == null || value.length <= PRODUCT_TEXT_LIMITS.alternateNames,
+        { error: PRODUCT_MESSAGES.alternateNamesLength },
+      ),
     price: priceToman,
     // Only ever set to show a struck-through "was" price; the cross-field rule
     // below (and the `products_old_price_above_price` CHECK) require it above
@@ -301,9 +332,16 @@ export const productInputSchema = z
     path: ['variantLabel'],
   });
 
-/** The inventory observed when opening the edit form; required for safe stock writes. */
+/**
+ * The row as the edit form opened it, required for safe writes: the stock,
+ * and the price pair — sent back unchanged, the price is not written (a page
+ * opened during a sale must not put the sale price back after it ends), and
+ * an edit against a price that has moved since is refused.
+ */
 export const productUpdateInputSchema = productInputSchema.safeExtend({
   expectedStock: z.number().int().nonnegative().max(MAX_STOCK),
+  expectedPrice: priceToman,
+  expectedOldPrice: priceToman.nullable(),
 });
 
 /**

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { CategoryDao } from '@/db/dao/CategoryDao';
 import { categoryOptions } from '@/lib/catalog/category-tree';
+import { CampaignDao } from '@/db/dao/CampaignDao';
 import { ProductDao } from '@/db/dao/ProductDao';
 import { ProductForm } from '@/features/admin-panel/products/product-form';
 
@@ -30,11 +31,12 @@ export default async function EditProductPage({
   const product = await ProductDao.findByIdForAdmin(parsed.data);
   if (!product) notFound();
 
-  const [categories, variantHeads, hasMembers] = await Promise.all([
+  const [categories, variantHeads, hasMembers, priced] = await Promise.all([
     CategoryDao.list(),
     // Never this product itself: a row cannot be its own head.
     ProductDao.listVariantHeads(parsed.data, product.variantOf),
     ProductDao.hasMembers(parsed.data),
+    CampaignDao.pricedProductIds([parsed.data]),
   ]);
 
   return (
@@ -43,6 +45,7 @@ export default async function EditProductPage({
       categories={categoryOptions(categories)}
       variantHeads={variantHeads}
       hasMembers={hasMembers}
+      onSale={priced.has(parsed.data)}
       product={{
         id: product.id,
         title: product.title,
@@ -51,6 +54,7 @@ export default async function EditProductPage({
         brand: product.brand,
         description: product.description,
         benefit: product.benefit,
+        alternateNames: product.alternateNames,
         price: product.price,
         oldPrice: product.oldPrice,
         stock: product.stock,

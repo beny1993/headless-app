@@ -80,7 +80,7 @@ function advanceToLastStep(provinceId: number) {
   fireEvent.change(screen.getByLabelText('آدرس کامل'), {
     target: { value: 'خیابان آزمایشی، کوچه دوم، پلاک ۱۲' },
   });
-  fireEvent.change(screen.getByLabelText('کد پستی'), {
+  fireEvent.change(screen.getByLabelText('کد پستی (اختیاری)'), {
     target: { value: '1234567890' },
   });
   next();

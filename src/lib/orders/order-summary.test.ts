@@ -12,9 +12,11 @@ describe('toOrderSummary', () => {
     orderNo: 1042,
     status: ORDER_STATUSES.PAID,
     paymentMethod: PAYMENT_METHODS.COD,
+    deliveryMethod: 'post',
     total: 1_850_000,
     createdAt: new Date('2026-03-21T06:30:00.000Z'),
     itemCount: 3,
+    isPaid: false,
   };
 
   it('renames the row id to orderId and ISOs the date', () => {
@@ -23,9 +25,11 @@ describe('toOrderSummary', () => {
       orderNo: 1042,
       status: ORDER_STATUSES.PAID,
       paymentMethod: PAYMENT_METHODS.COD,
+      deliveryMethod: 'post',
       total: 1_850_000,
       createdAt: '2026-03-21T06:30:00.000Z',
       itemCount: 3,
+      isPaid: false,
     });
   });
 
