@@ -273,7 +273,7 @@ test('a sold-out product cannot go in the cart', async ({ page }) => {
   ).toHaveCount(0);
 });
 
-test('shop grid and list hide sold-out prices and keep buyable prices', async ({
+test('shop grid and list show sold-out goods in colour, hide their prices and keep buyable prices', async ({
   page,
 }) => {
   await page.goto(
@@ -293,6 +293,10 @@ test('shop grid and list hide sold-out prices and keep buyable prices', async ({
     await page.locator(`[data-umami-event="shop-view-${view}"]`).click();
     await expect(soldOutCard).toBeVisible();
     await expect(soldOutCard).toContainText('ناموجود');
+    // Full colour: shoppers still want to see the goods (Benyamin, 2026-11-02).
+    const photo = soldOutCard.locator('img');
+    await expect(photo).toHaveCSS('filter', 'none');
+    await expect(photo).toHaveCSS('opacity', '1');
     await expect(soldOutCard).not.toContainText('تومان');
     await expect(soldOutCard).not.toContainText(formatNumber(soldOut.price));
     await expect(

@@ -5,7 +5,8 @@
 //     to the right row (an unqualified `id` inside `from orders` would read 0
 //     for everyone), and total spent follows the dashboard's revenue rule;
 //   · every search shape: an exact phone in any spelling, a `0…` prefix, a
-//     case-insensitive name fragment with `%` and `_` taken literally;
+//     case-insensitive name fragment with `%` and `_` taken literally, and
+//     Arabic yeh/kaf matching Persian on either side;
 //   · the customers-only counts and the Jalali month boundary in Tehran time.
 //
 // The users table is shared with every other suite and with QA, so searches
@@ -251,6 +252,19 @@ describe.skipIf(!databaseReachable)('UserDao admin reads', () => {
 
       expect(byLatin.items.map((row) => row.id)).toEqual([latin.id]);
       expect(byPersian.items.map((row) => row.id)).toEqual([persian.id]);
+    });
+
+    it('finds a name whichever keyboard typed its yeh and kaf', async () => {
+      const t = token();
+      // Typed on an Arabic keyboard at checkout, as account names now arrive.
+      const arabic = await makeUser({ name: `علي كريمى ${t}` });
+      const persian = await makeUser({ name: `زهرا یکتا ${t}` });
+
+      const found = async (search: string) =>
+        (await UserDao.pageForAdmin({ search })).items.map((row) => row.id);
+
+      expect(await found(`علی کریمی ${t}`)).toEqual([arabic.id]);
+      expect(await found(`زهرا يكتا ${t}`)).toEqual([persian.id]);
     });
 
     it('matches % _ and \\ as the characters themselves', async () => {

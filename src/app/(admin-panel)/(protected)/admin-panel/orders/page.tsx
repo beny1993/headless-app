@@ -1,4 +1,5 @@
 import { requireAdmin } from '@/lib/auth/session';
+import { OrderNumber } from '@/components/order-number';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
@@ -22,7 +23,10 @@ import {
   PAYMENT_METHOD_LABELS,
   type OrderStatus,
 } from '@/lib/orders/order-status';
-import { orderStatusBadge } from '@/lib/orders/order-status-display';
+import {
+  orderStageBadge,
+  orderStatusBadge,
+} from '@/lib/orders/order-status-display';
 import { ADMIN_PAGE_SIZE, pageParamSchema } from '@/lib/pagination';
 import { AdminTable } from '@/features/admin-panel/shared/admin-table';
 import { Pill } from '@/features/admin-panel/shared/pill';
@@ -134,7 +138,7 @@ export default async function AdminOrdersPage({
           </tr>
         ) : (
           orders.map((order, index) => {
-            const badge = orderStatusBadge(order.status);
+            const badge = orderStageBadge(order);
             return (
               <tr
                 key={order.id}
@@ -147,7 +151,7 @@ export default async function AdminOrdersPage({
                   )}
                 </td>
                 <td className="nums px-4 py-3.5 text-xs">
-                  #{toPersianDigits(order.orderNo)}
+                  <OrderNumber orderNo={order.orderNo} />
                 </td>
                 <td className="px-4 py-3.5 font-medium">
                   {order.recipientName}

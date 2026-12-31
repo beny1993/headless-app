@@ -1,21 +1,17 @@
-// Pins the card-to-card checkout's receipt wiring — a file held across an
-// async create, and a button that must never come back once an order exists.
+// Pins what the card-to-card checkout renders of its receipt — the picker,
+// the button, the retry screen and where focus goes. The flow beneath (the
+// upload after the create, the resend to the same order, the 409 hand-off,
+// the refund line, the address book) is ./use-checkout-submission.test.ts's.
 // Each property was verified by putting its bug back and watching this fail:
 //   · «ثبت سفارش» stays locked until a screenshot that passes the byte check
 //     is attached, and locks again when a later pick is refused;
-//   · one click creates the order, clears the cart, stores the screenshot and
-//     only then opens the order's result page;
-//   · once the create has answered 2xx, nothing sends a second create: a
-//     screenshot that fails to store keeps the shopper on the checkout with
-//     the refusal under the picker, the button turned into «ارسال دوباره رسید»
-//     for that same order, a link to the order, the payment method locked and
-//     the order's own lines and totals in the summary;
-//   · a resend the server refuses with 409 — the order cancelled meanwhile —
-//     leaves for the order's page instead of a retry that can only fail, and
-//     a stored one replaces the retry in history;
-//   · a refused card-to-card checkout says how to get a transfer back;
-//   · the address book is written after the screenshot, and its failure still
-//     navigates.
+//   · a screenshot that fails to store keeps the shopper on the checkout with
+//     the refusal under the picker, focus on the button turned into
+//     «ارسال دوباره رسید» for that same order, a link to the order, the
+//     payment method locked and the order's own lines and totals in the
+//     summary — and pressing it resends, never creates;
+//   · a refused create moves focus to what it says: the top alert, with the
+//     refund line for card to card, or the field to fix.
 //
 // Mocked at the module edge only: `next/navigation` (router recorder) and
 // `@/lib/api-client`'s `postData` and `postForm` (recorders; the real
@@ -26,18 +22,17 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckoutForm } from './checkout-form';
 import { DEFAULT_CONTENT } from '@/lib/content/defaults';
-import { addToCart, clearCart, getCart } from '@/features/storefront/cart/cart';
+import { addToCart, clearCart } from '@/features/storefront/cart/cart';
 import { ApiRequestError } from '@/lib/api-client';
 import { REFUND_SENTENCE } from '@/lib/checkout/result-view';
-import { API_PATHS, PATHS, apiOrderReceiptsPath } from '@/lib/constant/paths';
+import { API_PATHS, apiOrderReceiptsPath } from '@/lib/constant/paths';
 import {
   MAX_RECEIPT_BYTES,
   RECEIPT_READ_ERROR,
   RECEIPT_SIZE_ERROR,
   RECEIPT_UPLOAD_FAILED,
-  receiptSchema,
 } from '@/lib/orders/receipt';
-import { IMAGE_FIELD_NAME, IMAGE_TYPE_ERROR } from '@/lib/storage/image-upload';
+import { IMAGE_TYPE_ERROR } from '@/lib/storage/image-upload';
 
 const { push, replace } = vi.hoisted(() => ({
   push: vi.fn<(href: string) => void>(),
@@ -70,10 +65,6 @@ const CREATED = {
   total: 410_000,
 };
 const RESULT_PAGE = '/checkout/result/order-123';
-const STORED = {
-  id: '22222222-2222-2222-2222-222222222222',
-  createdAt: '2026-10-02T09:30:00.000Z',
-};
 
 /** Fills the first two steps with valid input and lands on the payment step. */
 function advanceToPayment({ saveAddress = false } = {}) {
@@ -92,7 +83,7 @@ function advanceToPayment({ saveAddress = false } = {}) {
   fireEvent.change(screen.getByLabelText('آدرس کامل'), {
     target: { value: 'خیابان آزمایشی، کوچه دوم، پلاک ۱۲' },
   });
-  fireEvent.change(screen.getByLabelText('کد پستی'), {
+  fireEvent.change(screen.getByLabelText('کد پستی (اختیاری)'), {
     target: { value: '1234567890' },
   });
   if (saveAddress) {
@@ -265,161 +256,49 @@ describe('the card-to-card checkout and its screenshot', () => {
     expect(submitButton().disabled).toBe(false);
   });
 
-  it('places the order, stores its screenshot, then opens its result page — in one click', async () => {
+  it('turns into the retry for the same order when the screenshot fails to store', async () => {
     postData.mockResolvedValue(CREATED);
-    let cartDuringUpload: number | undefined;
-    let stored = () => {};
-    postForm.mockImplementation(() => {
-      cartDuringUpload = getCart().length;
-      return new Promise((resolve) => (stored = () => resolve(STORED)));
-    });
-    advanceToPayment();
-    chooseCardToCard();
-    const file = screenshot();
-    await attach(file);
-
-    await click();
-
-    // The order exists and its screenshot is on its way: the cart is already
-    // gone, the button says so, and nothing has navigated yet.
-    expect(cartDuringUpload).toBe(0);
-    expect(submitButton().textContent).toBe('در حال ارسال رسید…');
-    expect(submitButton().disabled).toBe(true);
-    expect(push).not.toHaveBeenCalled();
-
-    const [path, form, schema] = postForm.mock.calls[0] as [
-      string,
-      FormData,
-      unknown,
-    ];
-    expect(path).toBe(apiOrderReceiptsPath('order-123'));
-    // The picked bytes, named «receipt»: the shopper's own file name is
-    // never sent.
-    const sent = form.get(IMAGE_FIELD_NAME) as File;
-    expect(sent.name).toBe('receipt');
-    expect(sent.type).toBe(file.type);
-    expect(new Uint8Array(await sent.arrayBuffer())).toEqual(
-      new Uint8Array(await file.arrayBuffer()),
-    );
-    expect(schema).toBe(receiptSchema);
-
-    await act(async () => stored());
-
-    expect(push).toHaveBeenCalledWith(RESULT_PAGE);
-    expect(postData.mock.invocationCallOrder[0]).toBeLessThan(
-      postForm.mock.invocationCallOrder[0],
-    );
-    expect(postForm.mock.invocationCallOrder[0]).toBeLessThan(
-      push.mock.invocationCallOrder[0],
-    );
-  });
-
-  const NOT_ACCEPTING = 'این سفارش رسید نمی‌پذیرد.';
-  const TOO_LARGE = 'حجم تصویر بیش از حد مجاز است.';
-
-  it.each([
-    // A refusal the server explained: its own sentence.
-    [
-      'the server refuses it',
-      () => new ApiRequestError(413, TOO_LARGE),
-      TOO_LARGE,
-    ],
-    // A 5xx's message is a developer's, never a shopper's.
-    [
-      'the server fails',
-      () => new ApiRequestError(503, 'Service Unavailable'),
-      RECEIPT_UPLOAD_FAILED,
-    ],
-    [
-      'the connection drops',
-      () => new TypeError('Failed to fetch'),
-      RECEIPT_UPLOAD_FAILED,
-    ],
-  ])(
-    'stays on the checkout and says so when %s — never a second order',
-    async (_, failure, said) => {
-      postData.mockResolvedValue(CREATED);
-      postForm.mockRejectedValue(failure());
-      advanceToPayment();
-      chooseCardToCard();
-      await attach(screenshot());
-
-      await click();
-
-      expect(push).not.toHaveBeenCalled();
-      expect(receiptAlert()?.textContent).toBe(said);
-      expect(submitButton().textContent).toBe('ارسال دوباره رسید');
-      // Focus is back on the button that resends, not lost to <body> when it
-      // was disabled for the upload.
-      expect(document.activeElement).toBe(submitButton());
-      // The order is placed at its discount: no code to try against it now.
-      expect(
-        document.querySelector('[data-umami-event="checkout-discount-code"]'),
-      ).toBeNull();
-      expect(
-        screen.getByRole('link', { name: 'مشاهده سفارش' }).getAttribute('href'),
-      ).toBe(RESULT_PAGE);
-      // The order exists: its method cannot change under it.
-      expect(
-        (
-          screen.getByRole('radio', {
-            name: /کارت به کارت/,
-          }) as HTMLInputElement
-        ).disabled,
-      ).toBe(true);
-      // The emptied cart never sent the form to the shop, and the summary
-      // still shows what was ordered, at the server's total.
-      expect(replace).not.toHaveBeenCalled();
-      expect(screen.getByText('اسباب‌بازی گربه')).toBeTruthy();
-      expect(document.body.textContent).toContain('۴۱۰٬۰۰۰');
-
-      // The retry resends the screenshot to the same order: no second create.
-      await click();
-      expect(creates()).toHaveLength(1);
-      expect(postForm).toHaveBeenCalledTimes(2);
-      expect(postForm.mock.calls[1][0]).toBe(apiOrderReceiptsPath('order-123'));
-      expect(push).not.toHaveBeenCalled();
-      expect(replace).not.toHaveBeenCalled();
-    },
-  );
-
-  it('opens the order once a retried screenshot is stored, in place of the retry', async () => {
-    postData.mockResolvedValue(CREATED);
-    postForm
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce(STORED);
+    postForm.mockRejectedValue(new TypeError('Failed to fetch'));
     advanceToPayment();
     chooseCardToCard();
     await attach(screenshot());
 
     await click();
-    await click();
 
-    expect(creates()).toHaveLength(1);
-    // Replaced, not pushed: Back never returns to a retry for an order its
-    // screenshot has accepted.
-    expect(replace).toHaveBeenCalledWith(RESULT_PAGE);
     expect(push).not.toHaveBeenCalled();
-  });
+    expect(receiptAlert()?.textContent).toBe(RECEIPT_UPLOAD_FAILED);
+    expect(submitButton().textContent).toBe('ارسال دوباره رسید');
+    // Focus is back on the button that resends, not lost to <body> when it
+    // was disabled for the upload.
+    expect(document.activeElement).toBe(submitButton());
+    // The order is placed at its discount: no code to try against it now.
+    expect(
+      document.querySelector('[data-umami-event="checkout-discount-code"]'),
+    ).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'مشاهده سفارش' }).getAttribute('href'),
+    ).toBe(RESULT_PAGE);
+    // The order exists: its method cannot change under it.
+    expect(
+      (
+        screen.getByRole('radio', {
+          name: /کارت به کارت/,
+        }) as HTMLInputElement
+      ).disabled,
+    ).toBe(true);
+    // The emptied cart never sent the form to the shop, and the summary
+    // still shows what was ordered, at the server's total.
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByText('اسباب‌بازی گربه')).toBeTruthy();
+    expect(document.body.textContent).toContain('۴۱۰٬۰۰۰');
 
-  it('leaves for the order’s page when the resend is refused with 409 — no retry left to fail again', async () => {
-    // Cancelled while the retry waited (its wait ran out, or the shopper
-    // cancelled it in another tab): its page says so, and why.
-    postData.mockResolvedValue(CREATED);
-    postForm
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockRejectedValueOnce(new ApiRequestError(409, NOT_ACCEPTING));
-    advanceToPayment();
-    chooseCardToCard();
-    await attach(screenshot());
+    // The retry resends the screenshot to the same order: no second create.
     await click();
-
-    await click();
-
-    expect(replace).toHaveBeenCalledWith(RESULT_PAGE);
-    expect(push).not.toHaveBeenCalled();
     expect(creates()).toHaveLength(1);
-    expect(submitButton().disabled).toBe(true);
+    expect(postForm).toHaveBeenCalledTimes(2);
+    expect(postForm.mock.calls[1][0]).toBe(apiOrderReceiptsPath('order-123'));
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it('keeps the retry locked until a screenshot is attached again', async () => {
@@ -437,26 +316,6 @@ describe('the card-to-card checkout and its screenshot', () => {
     expect(submitButton().disabled).toBe(true);
     await attach(screenshot());
     expect(submitButton().disabled).toBe(false);
-  });
-
-  it('tells a card-to-card shopper the server refused how to get a transfer back', async () => {
-    postData.mockRejectedValue(
-      new ApiRequestError(422, 'ورودی نامعتبر', [
-        'paymentMethod: تعداد سفارش‌های در انتظار پرداختِ شما به حد مجاز رسیده است؛ لطفاً یکی را کامل یا لغو کنید.',
-      ]),
-    );
-    advanceToPayment();
-    chooseCardToCard();
-    await attach(screenshot());
-
-    await click();
-
-    expect(topAlert()?.textContent).toContain('به حد مجاز رسیده است');
-    expect(topAlert()?.textContent).toContain(REFUND_SENTENCE);
-    // Nothing was created, so nothing is stored and the form stays usable.
-    expect(postForm).not.toHaveBeenCalled();
-    expect(submitButton().disabled).toBe(false);
-    expect(getCart()).toHaveLength(1);
   });
 
   it.each([
@@ -497,60 +356,6 @@ describe('the card-to-card checkout and its screenshot', () => {
     },
   );
 
-  it('says nothing about a transfer to a Zarinpal shopper', async () => {
-    postData.mockRejectedValue(
-      new ApiRequestError(422, 'ورودی نامعتبر', [
-        'paymentMethod: تعداد سفارش‌های در انتظار پرداختِ شما به حد مجاز رسیده است؛ لطفاً یکی را کامل یا لغو کنید.',
-      ]),
-    );
-    advanceToPayment(); // Zarinpal
-
-    await click();
-
-    expect(topAlert()?.textContent).toContain('به حد مجاز رسیده است');
-    expect(topAlert()?.textContent).not.toContain(REFUND_SENTENCE);
-  });
-
-  it.each([
-    [
-      'card-to-card',
-      'a 5xx',
-      () => new ApiRequestError(500, 'Internal server error'),
-    ],
-    [
-      'card-to-card',
-      'a dropped connection',
-      () => new TypeError('Failed to fetch'),
-    ],
-    [
-      'Zarinpal',
-      'a dropped connection',
-      () => new TypeError('Failed to fetch'),
-    ],
-  ])(
-    'says a %s order may exist after %s — never the refund line',
-    async (method, _, failure) => {
-      // No answer is not a refusal: the order may have been created, and a
-      // shopper who already paid must look before trying again.
-      postData.mockRejectedValue(failure());
-      advanceToPayment();
-      if (method === 'card-to-card') {
-        chooseCardToCard();
-        await attach(screenshot());
-      }
-
-      await click();
-
-      expect(topAlert()?.textContent).toBe(
-        'ممکن است سفارش ثبت شده باشد؛ پیش از تلاش دوباره، «سفارش‌های من» را ببین.',
-      );
-      expect(
-        screen.getByRole('link', { name: 'سفارش‌های من' }).getAttribute('href'),
-      ).toBe(PATHS.ACCOUNT);
-      expect(topAlert()?.textContent).not.toContain(REFUND_SENTENCE);
-    },
-  );
-
   it.each([
     ['card-to-card', chooseCardToCard, true],
     ['Zarinpal', () => {}, false],
@@ -577,63 +382,4 @@ describe('the card-to-card checkout and its screenshot', () => {
       expect(document.activeElement).toBe(topAlert());
     },
   );
-
-  it.each([
-    ['card to card, answered with a Zarinpal order', true, 'pending_payment'],
-    [
-      'card to card, answered with an order already accepted',
-      true,
-      'processing',
-    ],
-    ['Zarinpal, answered with a card-to-card order', false, 'awaiting_receipt'],
-  ])(
-    'goes straight to the order’s page for %s — no upload, no gateway',
-    async (_, cardToCard, status) => {
-      // A resent key hands back the order it first made, as it now is: the
-      // answer's status decides what follows, not the method on screen.
-      postData.mockImplementation((path: string) =>
-        path === API_PATHS.CHECKOUT
-          ? Promise.resolve({ ...CREATED, status })
-          : Promise.reject(new Error(`unexpected ${path}`)),
-      );
-      advanceToPayment();
-      if (cardToCard) {
-        chooseCardToCard();
-        await attach(screenshot());
-      }
-
-      await click();
-
-      expect(postForm).not.toHaveBeenCalled();
-      expect(postData.mock.calls.map(([path]) => path)).toEqual([
-        API_PATHS.CHECKOUT,
-      ]);
-      expect(push).toHaveBeenCalledWith(RESULT_PAGE);
-    },
-  );
-
-  it('saves the address only after the screenshot, and still navigates when that save fails', async () => {
-    postData.mockImplementation((path: string) =>
-      path === API_PATHS.CHECKOUT
-        ? Promise.resolve(CREATED)
-        : Promise.reject(
-            new ApiRequestError(422, 'به سقف تعداد آدرس‌ها رسیده‌ای.'),
-          ),
-    );
-    postForm.mockResolvedValue(STORED);
-    advanceToPayment({ saveAddress: true });
-    chooseCardToCard();
-    await attach(screenshot());
-
-    await click();
-
-    const save = postData.mock.calls.findIndex(
-      ([path]) => path === API_PATHS.ME_ADDRESSES,
-    );
-    expect(save).toBeGreaterThan(-1);
-    expect(postForm.mock.invocationCallOrder[0]).toBeLessThan(
-      postData.mock.invocationCallOrder[save],
-    );
-    expect(push).toHaveBeenCalledWith(RESULT_PAGE);
-  });
 });

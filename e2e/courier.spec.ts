@@ -6,18 +6,23 @@
 // checkout's last step, read back on both of the shopper's order pages and
 // the admin's. Folded in here rather than given an order of its own — each
 // run's customer is near the per-account checkout cap (`e2e/README.md`).
+// So is the optional postal code: this order leaves it blank, and no page
+// that shows the address prints an empty «کد پستی» line.
 import type { Locator } from '@playwright/test';
 import { SEED_PROVINCES } from '@/db/seed/shipping-data';
 import { accountOrderPath, adminOrderPath } from '@/lib/constant/paths';
 import { formatToman } from '@/lib/format';
 import {
+  DELIVERY_METHODS,
   COURIER_FEE_TEXT,
   COURIER_TEHRAN_ONLY,
 } from '@/lib/orders/delivery-method';
+import { ORDER_STATUSES } from '@/lib/orders/order-status';
+import { orderStatusBadge } from '@/lib/orders/order-status-display';
 import {
   ADMIN_STATE,
   attachReceipt,
-  closeOrder,
+  closeIfCancellable,
   CUSTOMER_STATE,
   expect,
   openCheckout,
@@ -51,7 +56,9 @@ test('courier: a Tehran order goes by courier with no shipping fee, and the admi
 }) => {
   expect(TEHRAN.name).toBe('تهران');
   await openCheckout(page);
-  await reachPayment(page); // delivers to the first seeded province, Tehran
+  // Delivers to the first seeded province, Tehran, with no postal code: the
+  // address step lets the shopper through without one.
+  await reachPayment(page, { postalCode: '' });
 
   const post = page.locator('[data-umami-event="checkout-delivery-post"]');
   const courier = page.locator(
@@ -126,19 +133,59 @@ test('courier: a Tehran order goes by courier with no shipping fee, and the admi
       page.getByRole('heading', { name: 'توضیحات سفارش' }),
     ).toBeVisible();
     await expectNote(note(page));
+    await expect(page.getByText(/کد پستی/)).toHaveCount(0);
 
     // The admin's order page says courier, on the address and the totals.
     await adminPage.goto(adminOrderPath(orderId));
-    await expect(
-      adminPage.getByRole('heading', { name: 'آدرس تحویل' }).locator('..'),
-    ).toContainText('ارسال با پیک');
+    const address = adminPage
+      .getByRole('heading', { name: 'آدرس تحویل' })
+      .locator('..');
+    await expect(address).toContainText('ارسال با پیک');
+    await expect(address).not.toContainText('کد پستی');
     await expect(adminPage.getByRole('main')).toContainText(COURIER_FEE_TEXT);
     await expect(
       adminPage.getByRole('heading', { name: 'توضیحات سفارش' }).locator('..'),
     ).toContainText(NOTE_LINES[1]);
     await expectNote(note(adminPage));
+
+    // Its transfer confirmed first — shipping waits for that.
+    await adminPage
+      .locator('[data-umami-event="admin-panel-order-payment-confirm"]')
+      .click();
+    // A courier ride has no parcel to track: it ships on one tap, asking for
+    // no code, and the shopper's page offers none.
+    const ship = adminPage.locator(
+      '[data-umami-event="admin-panel-order-transition-shipped"]',
+    );
+    // Its button names the courier, never the post.
+    await expect(ship).toHaveText(
+      `تغییر به «${
+        orderStatusBadge(ORDER_STATUSES.SHIPPED, DELIVERY_METHODS.COURIER).label
+      }»`,
+    );
+    await ship.click();
+    await expect(
+      adminPage.locator(
+        '[data-umami-event="admin-panel-order-transition-delivered"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      adminPage.locator('[data-umami-event="admin-panel-order-tracking-code"]'),
+    ).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText('کد رهگیری پست')).toHaveCount(0);
+    // And it reads as handed to the courier, never to the post.
+    await expect(
+      page.getByText(
+        orderStatusBadge(ORDER_STATUSES.SHIPPED, DELIVERY_METHODS.COURIER)
+          .label,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole('main')).not.toContainText('تحویل پست');
   } finally {
-    await closeOrder(adminPage, orderId);
+    // A shipped order cannot be cancelled; one the test left earlier is.
+    await closeIfCancellable(adminPage.request, orderId);
     await admin.close();
   }
 });

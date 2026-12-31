@@ -1,11 +1,16 @@
 // Pins the transition control's wiring — the part no unit test reaches:
-//   · the offered buttons are DERIVED from the `status` prop (adminNextStatuses),
-//     so a status change re-renders new buttons rather than reading a stale local
-//     copy. Revert to `useState(status)` and the "follows the prop" test fails.
+//   · the offered buttons are the `actions` prop (`adminActions` of the stage,
+//     built here for real by `Control`), so a status change re-renders new
+//     buttons rather than reading a stale local copy. Revert to a
+//     `useState(actions)` and the "follows the prop" test fails.
 //   · a click POSTs `{ to }` to the transitions endpoint and, on success, calls
 //     router.refresh() — never tracking the new status itself.
 //   · a terminal order offers nothing;
-//   · a cancel refused for its reason puts focus back in the reason field.
+//   · a cancel refused for its reason puts focus back in the reason field;
+//   · shipping a post order asks for the tracking code first and sends it
+//     folded to ASCII; a courier order ships on one tap.
+//   · a card-to-card transfer still to confirm offers «تأیید پرداخت» and no
+//     shipping until the server's re-render says it is confirmed.
 //
 // Mocked at the module edge only: `next/navigation` (refresh is a recorder) and
 // `@/lib/api-client` (postData is a recorder; `ApiRequestError` stays real),
@@ -15,13 +20,30 @@ import { act } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '@/lib/api-client';
-import { apiAdminOrderTransitionsPath } from '@/lib/constant/paths';
+import {
+  apiAdminOrderConfirmPaymentPath,
+  apiAdminOrderTransitionsPath,
+} from '@/lib/constant/paths';
 import {
   CANCELLATION_REASON_MAX,
   CANCELLATION_REASON_REQUIRED_MESSAGE,
   ORDER_STATUSES,
+  PAYMENT_METHODS,
+  type OrderStatus,
 } from '@/lib/orders/order-status';
+import {
+  DELIVERY_METHODS,
+  type DeliveryMethod,
+} from '@/lib/orders/delivery-method';
+import {
+  TRACKING_CODE_INVALID_MESSAGE,
+  TRACKING_CODE_REQUIRED_MESSAGE,
+} from '@/lib/orders/tracking';
+import { adminActions } from '@/lib/orders/admin-actions';
 import { OrderTransition } from './order-transition';
+
+const POST = DELIVERY_METHODS.POST;
+const COURIER = DELIVERY_METHODS.COURIER;
 
 const { refresh, postData, toast } = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -36,6 +58,34 @@ vi.mock('@/lib/api-client', async (original) => ({
 vi.mock('sonner', () => ({ toast }));
 
 const ORDER_ID = '11111111-1111-1111-1111-111111111111';
+
+/**
+ * The control as the page renders it, its actions from the real
+ * `adminActions`: `paymentToConfirm` stands for a card-to-card order whose
+ * transfer is unconfirmed, otherwise one that is paid.
+ */
+const Control = ({
+  status,
+  deliveryMethod,
+  paymentToConfirm,
+}: {
+  orderId: string;
+  status: OrderStatus;
+  deliveryMethod: DeliveryMethod;
+  paymentToConfirm: boolean;
+}) => (
+  <OrderTransition
+    orderId={ORDER_ID}
+    status={status}
+    deliveryMethod={deliveryMethod}
+    actions={adminActions({
+      status,
+      deliveryMethod,
+      paymentMethod: PAYMENT_METHODS.COD,
+      isPaid: !paymentToConfirm,
+    })}
+  />
+);
 
 /** The `to` values offered, read off each button's umami event. */
 const offeredTargets = () =>
@@ -55,7 +105,14 @@ afterEach(() => {
 
 describe('OrderTransition', () => {
   it('offers exactly the admin next states for the current status', () => {
-    render(<OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.PAID} />);
+    render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PAID}
+      />,
+    );
     expect(offeredTargets().sort()).toEqual(
       [ORDER_STATUSES.PROCESSING, ORDER_STATUSES.CANCELLED].sort(),
     );
@@ -65,21 +122,36 @@ describe('OrderTransition', () => {
     // The pin: derived-from-prop, not `useState(status)`. A paid order offers
     // {processing, cancelled}; re-rendered as shipped it must offer {delivered}.
     const view = render(
-      <OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.PAID} />,
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PAID}
+      />,
     );
     expect(offeredTargets().sort()).toEqual(
       [ORDER_STATUSES.PROCESSING, ORDER_STATUSES.CANCELLED].sort(),
     );
 
     view.rerender(
-      <OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.SHIPPED} />,
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.SHIPPED}
+      />,
     );
     expect(offeredTargets()).toEqual([ORDER_STATUSES.DELIVERED]);
   });
 
   it('offers nothing for a terminal order', () => {
     render(
-      <OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.DELIVERED} />,
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.DELIVERED}
+      />,
     );
     expect(offeredTargets()).toEqual([]);
     expect(screen.getByText(/وضعیت نهایی/)).toBeTruthy();
@@ -87,9 +159,18 @@ describe('OrderTransition', () => {
 
   it('POSTs the chosen target then refreshes on success', async () => {
     postData.mockResolvedValue({});
-    render(<OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.PAID} />);
+    render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PAID}
+      />,
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: /در حال پردازش/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /پرداختی شما تأیید شد/ }),
+    );
     await act(async () => {});
 
     expect(postData).toHaveBeenCalledWith(
@@ -107,18 +188,30 @@ describe('OrderTransition', () => {
     // trip: click, resolve, then re-render with the order's new status.
     postData.mockResolvedValue({});
     const view = render(
-      <OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.PAID} />,
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PAID}
+      />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /در حال پردازش/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /پرداختی شما تأیید شد/ }),
+    );
     await act(async () => {});
 
     // The server refresh lands: the control is re-rendered with the new status.
     view.rerender(
-      <OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.PROCESSING} />,
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PROCESSING}
+      />,
     );
 
     const shipButton = screen.getByRole('button', {
-      name: /ارسال شده/,
+      name: /تحویل پست داده شد/,
     }) as HTMLButtonElement;
     expect(shipButton.disabled).toBe(false);
   });
@@ -127,9 +220,18 @@ describe('OrderTransition', () => {
     postData.mockRejectedValue(
       new ApiRequestError(409, 'این تغییر وضعیت مجاز نیست'),
     );
-    render(<OrderTransition orderId={ORDER_ID} status={ORDER_STATUSES.PAID} />);
+    render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PAID}
+      />,
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: /در حال پردازش/ }));
+    fireEvent.click(
+      screen.getByRole('button', { name: /پرداختی شما تأیید شد/ }),
+    );
     await act(async () => {});
 
     expect(toast.error).toHaveBeenCalledWith('این تغییر وضعیت مجاز نیست');
@@ -138,8 +240,10 @@ describe('OrderTransition', () => {
 
   it('offers a waiting card-to-card order acceptance by hand, or a cancel', () => {
     render(
-      <OrderTransition
+      <Control
         orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
         status={ORDER_STATUSES.AWAITING_RECEIPT}
       />,
     );
@@ -162,8 +266,10 @@ describe('OrderTransition', () => {
 
     it('asks for the reason first — the cancel button alone sends nothing', () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -177,8 +283,10 @@ describe('OrderTransition', () => {
 
     it('refuses to send a cancel with no reason, saying so in Persian', async () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -195,8 +303,10 @@ describe('OrderTransition', () => {
 
     it('takes the admin back to the reason field when a cancel is sent without one', async () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -210,8 +320,10 @@ describe('OrderTransition', () => {
 
     it('has the field marked invalid and described by the refusal by the time focus lands on it', async () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -240,8 +352,10 @@ describe('OrderTransition', () => {
 
     it('makes the reason a named field the browser spell-checks and never autofills', () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -255,8 +369,10 @@ describe('OrderTransition', () => {
 
     it('refuses a reason carrying a bidi control before sending it', async () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -274,8 +390,10 @@ describe('OrderTransition', () => {
     it('sends the trimmed reason with the cancel, then re-renders from the server', async () => {
       postData.mockResolvedValue({});
       const view = render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.AWAITING_RECEIPT}
         />,
       );
@@ -294,8 +412,10 @@ describe('OrderTransition', () => {
 
       // The refresh lands: cancelled is terminal, and nothing is left open.
       view.rerender(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.CANCELLED}
         />,
       );
@@ -305,8 +425,10 @@ describe('OrderTransition', () => {
 
     it('caps the field at the reason limit', () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -316,8 +438,10 @@ describe('OrderTransition', () => {
 
     it('tells the admin the reason is shown to the customer', () => {
       render(
-        <OrderTransition
+        <Control
           orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
           status={ORDER_STATUSES.PROCESSING}
         />,
       );
@@ -325,5 +449,211 @@ describe('OrderTransition', () => {
         screen.getByText(/دلیل برای مشتری نمایش داده می‌شود/),
       ).toBeTruthy();
     });
+  });
+  describe('shipping', () => {
+    const trackingField = () =>
+      document.querySelector<HTMLInputElement>(
+        '[data-umami-event="admin-panel-order-tracking-code"]',
+      );
+    const submit = () =>
+      document.querySelector<HTMLButtonElement>(
+        '[data-umami-event="admin-panel-order-ship-submit"]',
+      )!;
+    const shipButton = () =>
+      screen.getByRole('button', { name: /تحویل پست داده شد/ });
+
+    it('asks a post order for its tracking code first — the button alone sends nothing', () => {
+      render(
+        <Control
+          orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
+          status={ORDER_STATUSES.PROCESSING}
+        />,
+      );
+      expect(trackingField()).toBeNull();
+
+      fireEvent.click(shipButton());
+
+      expect(trackingField()).not.toBeNull();
+      expect(shipButton().getAttribute('aria-expanded')).toBe('true');
+      expect(postData).not.toHaveBeenCalled();
+    });
+
+    it('refuses to ship a post order with no code, and puts focus back in the field', async () => {
+      render(
+        <Control
+          orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
+          status={ORDER_STATUSES.PROCESSING}
+        />,
+      );
+      fireEvent.click(shipButton());
+      fireEvent.change(trackingField()!, { target: { value: '   ' } });
+      submit().focus();
+      fireEvent.click(submit());
+      await act(async () => {});
+
+      expect(screen.getByText(TRACKING_CODE_REQUIRED_MESSAGE)).toBeTruthy();
+      expect(document.activeElement).toBe(trackingField());
+      expect(trackingField()!.getAttribute('aria-invalid')).toBe('true');
+      expect(postData).not.toHaveBeenCalled();
+    });
+
+    it('refuses a code that is not one, before sending it', async () => {
+      render(
+        <Control
+          orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
+          status={ORDER_STATUSES.PROCESSING}
+        />,
+      );
+      fireEvent.click(shipButton());
+      fireEvent.change(trackingField()!, { target: { value: 'ارسال شد' } });
+      fireEvent.click(submit());
+      await act(async () => {});
+
+      expect(screen.getByText(TRACKING_CODE_INVALID_MESSAGE)).toBeTruthy();
+      expect(postData).not.toHaveBeenCalled();
+    });
+
+    it('sends the code folded to ASCII with the ship, then refreshes', async () => {
+      postData.mockResolvedValue({});
+      render(
+        <Control
+          orderId={ORDER_ID}
+          deliveryMethod={POST}
+          paymentToConfirm={false}
+          status={ORDER_STATUSES.PROCESSING}
+        />,
+      );
+      fireEvent.click(shipButton());
+      // Persian digits off a Persian keyboard, grouped as the slip prints it.
+      fireEvent.change(trackingField()!, {
+        target: { value: '۱۲۳۴ ۵۶۷۸-۹۰۱۲ ۳۴۵۶' },
+      });
+      fireEvent.click(submit());
+      await act(async () => {});
+
+      expect(postData).toHaveBeenCalledWith(
+        apiAdminOrderTransitionsPath(ORDER_ID),
+        { to: ORDER_STATUSES.SHIPPED, trackingCode: '1234567890123456' },
+      );
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('ships a courier order on one tap, with no code to ask for', async () => {
+      postData.mockResolvedValue({});
+      render(
+        <Control
+          orderId={ORDER_ID}
+          deliveryMethod={COURIER}
+          paymentToConfirm={false}
+          status={ORDER_STATUSES.PROCESSING}
+        />,
+      );
+
+      // Its button names the courier, never the post.
+      expect(
+        screen.queryByRole('button', { name: /تحویل پست داده شد/ }),
+      ).toBeNull();
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'تغییر به «تحویل پیک داده شد»',
+        }),
+      );
+      await act(async () => {});
+
+      expect(trackingField()).toBeNull();
+      expect(postData).toHaveBeenCalledWith(
+        apiAdminOrderTransitionsPath(ORDER_ID),
+        { to: ORDER_STATUSES.SHIPPED },
+      );
+    });
+  });
+});
+
+describe('OrderTransition confirming a card-to-card payment', () => {
+  const confirmButton = () =>
+    screen.queryByRole('button', { name: 'تأیید پرداخت' });
+  const shipButton = () =>
+    screen.queryByRole('button', { name: /تحویل پست داده شد/ });
+
+  it('offers «تأیید پرداخت» and holds shipping back, cancel still there', () => {
+    render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm
+        status={ORDER_STATUSES.PROCESSING}
+      />,
+    );
+    expect(confirmButton()).not.toBeNull();
+    expect(shipButton()).toBeNull();
+    expect(offeredTargets()).toEqual([ORDER_STATUSES.CANCELLED]);
+  });
+
+  it("holds back a courier order's one-tap ship too", () => {
+    render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={COURIER}
+        paymentToConfirm
+        status={ORDER_STATUSES.PROCESSING}
+      />,
+    );
+    expect(confirmButton()).not.toBeNull();
+    expect(offeredTargets()).toEqual([ORDER_STATUSES.CANCELLED]);
+  });
+
+  it('posts to the confirm route, refreshes, and offers shipping once the server says confirmed', async () => {
+    postData.mockResolvedValue({});
+    const view = render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm
+        status={ORDER_STATUSES.PROCESSING}
+      />,
+    );
+    fireEvent.click(confirmButton()!);
+    await act(async () => {});
+
+    expect(postData).toHaveBeenCalledWith(
+      apiAdminOrderConfirmPaymentPath(ORDER_ID),
+      {},
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm={false}
+        status={ORDER_STATUSES.PROCESSING}
+      />,
+    );
+    expect(confirmButton()).toBeNull();
+    expect((shipButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('reports a refused confirm as an error toast and does not refresh', async () => {
+    postData.mockRejectedValue(new ApiRequestError(400, 'قابل تأیید نیست'));
+    render(
+      <Control
+        orderId={ORDER_ID}
+        deliveryMethod={POST}
+        paymentToConfirm
+        status={ORDER_STATUSES.PROCESSING}
+      />,
+    );
+    fireEvent.click(confirmButton()!);
+    await act(async () => {});
+
+    expect(toast.error).toHaveBeenCalledWith('قابل تأیید نیست');
+    expect(refresh).not.toHaveBeenCalled();
+    expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
   });
 });

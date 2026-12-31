@@ -104,3 +104,21 @@ describe("the shopper's note on the order", () => {
     expect(screen.queryByText('توضیحات سفارش')).toBeNull();
   });
 });
+
+describe('the postal code on the order', () => {
+  it('shows the code the shopper gave', async () => {
+    render(
+      await page({ ...acceptedCardToCardOrder, postalCode: '1234567890' }),
+    );
+
+    expect(
+      screen.getByText(`کد پستی: ${toPersianDigits('1234567890')}`),
+    ).toBeTruthy();
+  });
+
+  it('shows no postal-code line when the shopper left it blank', async () => {
+    render(await page({ ...acceptedCardToCardOrder, postalCode: null }));
+
+    expect(screen.queryByText(/کد پستی/)).toBeNull();
+  });
+});

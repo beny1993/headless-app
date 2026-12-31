@@ -175,6 +175,54 @@ describe.skipIf(!databaseReachable)('POST /api/checkout', () => {
     expect(row.total).toBe(340_000);
   });
 
+  it('places an order with no postal code and stores none, not a blank', async () => {
+    const user = await fx.user();
+    asUser(user.id);
+    const prov = await province();
+    const category = await fx.category();
+    const product = await fx.product(category, { stock: 5 });
+
+    for (const postalCode of [undefined, '', '   ']) {
+      const request = body(prov.provinceId, [
+        { productId: product.id, qty: 1 },
+      ]);
+      const { postalCode: _omitted, ...address } = request.address;
+      const response = await post({
+        ...request,
+        address:
+          postalCode === undefined ? address : { ...address, postalCode },
+      });
+      const payload = (await response.json()) as ApiResponse<CheckoutResult>;
+
+      expect(response.status).toBe(200);
+      if (payload.status !== 'success') throw new Error(payload.message);
+      fx.remember(payload.data.orderId);
+      const [row] = await testDb
+        .select()
+        .from(orders)
+        .where(eq(orders.id, payload.data.orderId));
+      expect(row.postalCode).toBeNull();
+    }
+  });
+
+  it('400s a postal code that is not ten digits, naming the field, creating nothing', async () => {
+    const user = await fx.user();
+    asUser(user.id);
+    const prov = await province();
+    const category = await fx.category();
+    const product = await fx.product(category, { stock: 5 });
+    const request = body(prov.provinceId, [{ productId: product.id, qty: 1 }]);
+
+    const response = await post({
+      ...request,
+      address: { ...request.address, postalCode: '12345' },
+    });
+
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).toContain('postalCode');
+    expect(await ordersFor(product.id)).toBe(0);
+  });
+
   it('ignores client-smuggled status / userId / total (mass-assignment)', async () => {
     const user = await fx.user();
     const attacker = await fx.user();

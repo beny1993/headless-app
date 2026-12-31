@@ -1,23 +1,21 @@
 // A card-to-card order's transfer receipts: who may upload one, what the first
-// one does, and who may read one back. Storage (the bytes), two DAOs (the
-// order, the receipt rows) and the state machine meet here, so it lives in
-// src/logic/, never in the route.
+// one does, and who may read one back. Storage (the bytes) meets the order
+// lifecycle's `recordReceipt` (the lock, the cap, the accept, the admins'
+// alert) here, so it lives in src/logic/, never in the route.
 //
 // The flow Benyamin decided (2026-09-29): the shopper's FIRST receipt accepts
 // the order — `awaiting_receipt → processing`, inside the insert's transaction,
 // under the order's row lock — and the admins get the new-order SMS at that
-// moment. The admin checks the receipt afterwards: ships, or cancels with a
+// moment. The admin checks the receipt afterwards: confirms the transfer
+// («تأیید پرداخت», when the shopper is told) and ships, or cancels with a
 // reason. Later receipts (a second transfer) are kept and change nothing.
 //
 // Privacy: the bytes go to `receipts/<uuid>.<ext>`, a key no public URL serves;
 // only `readReceipt` reads them, for the order's owner or an admin. A failure
 // reports at most the order id — never the user, the bytes or a file name.
 import * as Sentry from '@sentry/nextjs';
-import { db } from '@/db';
 import { OrderDao } from '@/db/dao/OrderDao';
 import { ReceiptDao } from '@/db/dao/ReceiptDao';
-import type { PaymentReceipt } from '@/db/schema/orders';
-import { ORDER_STATUSES } from '@/lib/orders/order-status';
 import { acceptsReceipts, MAX_RECEIPTS_PER_ORDER } from '@/lib/orders/receipt';
 import { getStorageDriver, type StorageDriver } from '@/lib/storage';
 import {
@@ -26,8 +24,10 @@ import {
   RECEIPT_KEY_PREFIX,
   type AcceptedImageType,
 } from '@/lib/storage/image-upload';
-import { notifyAdminsOfNewOrder } from '@/logic/orders/notify-new-order';
-import { transitionOrder } from '@/logic/orders/state-machine';
+import {
+  recordReceipt,
+  type RecordReceiptResult,
+} from '@/logic/orders/lifecycle';
 
 /**
  * Whether `userId` may upload a receipt to order `orderId` right now — run by
@@ -52,14 +52,6 @@ export const receiptUploadGate = async (
   return { outcome: 'ok' };
 };
 
-type UploadResult =
-  | { outcome: 'ok'; receipt: PaymentReceipt; accepted: boolean }
-  /** No such order for this user — missing or someone else's, one answer. */
-  | { outcome: 'not_found' }
-  /** The order no longer takes receipts (moved on since the gate). */
-  | { outcome: 'not_accepting' }
-  | { outcome: 'cap_reached' };
-
 /**
  * Takes a file nothing will ever reference back out. A failure is reported —
  * an orphaned receipt is someone's bank details sitting in storage — but never
@@ -82,61 +74,34 @@ const deleteQuietly = (driver: StorageDriver, key: string, orderId: string) =>
  * Store `bytes` (already sniffed as `type`) as a receipt of `userId`'s order
  * `orderId` — `userId` from the session, never the request.
  *
- * The object is written first, then — in one transaction, under the order's
- * row lock, taken only if the order is `userId`'s — the order is re-checked,
- * the receipt recorded under the cap and,
- * if the order was still waiting for its first receipt, accepted into
- * `processing`. Two first receipts racing queue on that lock: the first
- * accepts, the second finds `processing` and is simply kept. Any refusal takes
- * the object back out. After the commit, an acceptance tells the admins —
- * un-awaited: `notifyAdminsOfNewOrder` never rejects and never delays this.
+ * The object is written first, then recorded by the lifecycle's
+ * `recordReceipt` — under the order's row lock, the cap, and the first
+ * receipt's accept into `processing`, the admins told after the commit. Any
+ * refusal, or a throw, takes the object back out.
  */
 export const uploadReceipt = async (
   orderId: string,
   userId: string,
   bytes: Uint8Array,
   type: AcceptedImageType,
-): Promise<UploadResult> => {
+): Promise<RecordReceiptResult> => {
   const driver = getStorageDriver();
   const key = objectKeyFor(type, RECEIPT_KEY_PREFIX);
 
   await driver.put(key, bytes, type);
 
-  let result: UploadResult;
+  let result: RecordReceiptResult;
   try {
-    result = await db.transaction(async (tx): Promise<UploadResult> => {
-      const order = await OrderDao.lockForReceipt(tx, orderId, userId);
-      if (!order) return { outcome: 'not_found' };
-      if (!acceptsReceipts(order)) return { outcome: 'not_accepting' };
-      const receipt = await ReceiptDao.insertUnderCap(
-        tx,
-        orderId,
-        { objectKey: key, contentType: type, size: bytes.byteLength },
-        MAX_RECEIPTS_PER_ORDER,
-      );
-      if (!receipt) return { outcome: 'cap_reached' };
-
-      const accepted = order.status === ORDER_STATUSES.AWAITING_RECEIPT;
-      if (accepted) {
-        await transitionOrder(
-          tx,
-          orderId,
-          ORDER_STATUSES.AWAITING_RECEIPT,
-          ORDER_STATUSES.PROCESSING,
-        );
-      }
-      return { outcome: 'ok', receipt, accepted };
+    result = await recordReceipt(orderId, userId, {
+      objectKey: key,
+      contentType: type,
+      size: bytes.byteLength,
     });
   } catch (error) {
     await deleteQuietly(driver, key, orderId);
     throw error;
   }
-
-  if (result.outcome !== 'ok') {
-    await deleteQuietly(driver, key, orderId);
-    return result;
-  }
-  if (result.accepted) void notifyAdminsOfNewOrder(orderId);
+  if (result.outcome !== 'ok') await deleteQuietly(driver, key, orderId);
   return result;
 };
 

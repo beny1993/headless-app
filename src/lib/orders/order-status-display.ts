@@ -15,6 +15,11 @@ import {
   type PaymentStatus,
   PAYMENT_STATUSES,
 } from '@/lib/orders/order-status';
+import {
+  DELIVERY_METHODS,
+  type DeliveryMethod,
+} from '@/lib/orders/delivery-method';
+import type { OrderStage } from '@/lib/orders/order-stage';
 
 type StatusBadge = { label: string; badge: string };
 
@@ -33,12 +38,16 @@ const ORDER_STATUS_DISPLAY: Record<OrderStatus, StatusBadge> = {
     label: 'پرداخت شده',
     badge: 'bg-info-soft text-info',
   },
+  // Benyamin's wording (2026-10-31), read by shopper and admin alike: the
+  // stage an order sits in, once the admin has accepted its payment, until it
+  // ships. A card-to-card order whose receipt the admin has not confirmed yet
+  // reads `AWAITING_REVIEW` instead (`orderStageBadge`).
   [ORDER_STATUSES.PROCESSING]: {
-    label: 'در حال پردازش',
+    label: 'پرداختی شما تأیید شد',
     badge: 'bg-tan-soft text-tan-strong',
   },
   [ORDER_STATUSES.SHIPPED]: {
-    label: 'ارسال شده',
+    label: 'تحویل پست داده شد',
     badge: 'bg-accent-soft text-accent-hover',
   },
   [ORDER_STATUSES.DELIVERED]: {
@@ -70,9 +79,49 @@ const PAYMENT_STATUS_DISPLAY: Record<PaymentStatus, StatusBadge> = {
   },
 };
 
-/** The Persian label + badge classes for an order status. */
-export const orderStatusBadge = (status: OrderStatus): StatusBadge =>
-  ORDER_STATUS_DISPLAY[status];
+/**
+ * A `processing` order with no paid payment: a card-to-card receipt arrived
+ * and accepted the order, but the admin has not confirmed the transfer yet
+ * (Benyamin, 2026-10-31: «پرداختی شما تأیید شد» never shows before that).
+ */
+const AWAITING_REVIEW: StatusBadge = {
+  label: 'رسید دریافت شد، در انتظار بررسی',
+  badge: 'bg-warning-soft text-warning',
+};
+
+/**
+ * A shipped courier order's label. «تحویل پست داده شد» would be untrue: a
+ * courier ride from the shop never meets the post.
+ */
+const SHIPPED_BY_COURIER: StatusBadge = {
+  ...ORDER_STATUS_DISPLAY[ORDER_STATUSES.SHIPPED],
+  label: 'تحویل پیک داده شد',
+};
+
+/**
+ * The plain Persian label + badge classes for an order status, where no one
+ * order is shown: a status filter, a transition button, a sentence naming a
+ * status. Pass a delivery method where there is one, so shipping to a courier
+ * order reads as handed to the courier. One order's badge is `orderStageBadge`.
+ */
+export const orderStatusBadge = (
+  status: OrderStatus,
+  deliveryMethod?: DeliveryMethod,
+): StatusBadge =>
+  status === ORDER_STATUSES.SHIPPED &&
+  deliveryMethod === DELIVERY_METHODS.COURIER
+    ? SHIPPED_BY_COURIER
+    : ORDER_STATUS_DISPLAY[status];
+
+/**
+ * One order's badge: its status in its delivery method's words, and a
+ * `processing` order with no paid payment as waiting for the admin's review
+ * of its receipt.
+ */
+export const orderStageBadge = (stage: OrderStage): StatusBadge =>
+  stage.status === ORDER_STATUSES.PROCESSING && !stage.isPaid
+    ? AWAITING_REVIEW
+    : orderStatusBadge(stage.status, stage.deliveryMethod);
 
 /** The Persian label + badge classes for a payment status. */
 export const paymentStatusBadge = (status: PaymentStatus): StatusBadge =>

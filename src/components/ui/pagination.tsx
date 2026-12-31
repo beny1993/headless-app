@@ -5,9 +5,9 @@ import { pageWindow } from '@/lib/pagination';
 import { cn } from '@/lib/utils';
 
 /**
- * Page links for a paged list: the shop, and the admin products and orders
- * tables. The caller builds each page's URL (`hrefFor`), so the list's own
- * filters ride along on every link.
+ * Page links for a paged list: the shop, `/sale`, and the admin products and
+ * orders tables. The caller builds each page's URL (`hrefFor`), so the list's
+ * own filters ride along on every link.
  *
  * Real `<Link>`s, not buttons that push: a page is a URL, so it must be
  * shareable, middle-clickable and correct under the back button without any of

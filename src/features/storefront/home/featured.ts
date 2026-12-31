@@ -11,7 +11,7 @@ type Featurable = {
   id: string;
   /** This row's own stock — a family's head is one size among several. */
   stock: number;
-  /** Whether any of the family is on the shelf — what the card greys out on. */
+  /** Whether any of the family is on the shelf — what the card marks unavailable on. */
   familyInStock: boolean;
   /** Integer Toman, or null when the product is not discounted. */
   oldPrice: number | null;

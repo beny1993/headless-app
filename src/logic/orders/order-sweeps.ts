@@ -15,7 +15,7 @@
 // the server down.
 import * as Sentry from '@sentry/nextjs';
 import { getEnvFlag, VARS } from '@/lib/utils/env';
-import { expireReceiptOrders } from '@/logic/orders/expire-receipt-orders';
+import { expireReceiptOrders } from '@/logic/orders/lifecycle';
 import { reconcilePayments } from '@/logic/payments/reconcile';
 
 const MINUTE_MS = 60 * 1000;

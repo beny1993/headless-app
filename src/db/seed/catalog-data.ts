@@ -92,6 +92,8 @@ type SeedProduct = {
   sku: string;
   brand: string;
   benefit: string;
+  /** Other spellings a shopper searches by, as the admin form takes them. */
+  alternateNames?: string;
   /** Integer Toman. */
   price: number;
   oldPrice: number | null;
@@ -249,6 +251,9 @@ export const SEED_PRODUCTS: SeedProduct[] = [
     sku: 'NW-TUMBLER-450',
     brand: 'Nordwell',
     benefit: 'درب ضدنشت برای نوشیدنی گرم و سرد',
+    // The spellings shoppers type for this brand, so a search for «نوردول»
+    // finds the product whose page says «Nordwell».
+    alternateNames: 'نوردول، نورد ول، Nordwell Tumbler',
     price: 148_000,
     oldPrice: 165_000,
     stock: 16,

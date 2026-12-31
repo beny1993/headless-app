@@ -4,6 +4,7 @@
 //     never `next/image`, numbered for a screen reader, its link saying it
 //     opens a new tab;
 //   · the pill and the line follow the status it is given;
+//   · nothing at all until a receipt has arrived;
 //   · no picker and no upload button, whatever the status.
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +13,9 @@ import {
   ORDER_STATUS_VALUES,
   ORDER_STATUSES,
   type OrderStatus,
+  PAYMENT_METHODS,
 } from '@/lib/orders/order-status';
+import { DELIVERY_METHODS } from '@/lib/orders/delivery-method';
 import { ReceiptBox } from './receipt-box';
 
 afterEach(cleanup);
@@ -34,7 +37,12 @@ const box = (
 ) => (
   <ReceiptBox
     orderId={ORDER_ID}
-    orderStatus={status}
+    stage={{
+      status,
+      paymentMethod: PAYMENT_METHODS.COD,
+      deliveryMethod: DELIVERY_METHODS.POST,
+      isPaid: false,
+    }}
     receipts={receipts}
     eventPrefix={PREFIX}
   />
@@ -77,6 +85,11 @@ describe('ReceiptBox', () => {
       links.map((link) => link.querySelector('img')?.getAttribute('alt')),
     ).toEqual(['رسید پرداخت ۱', 'رسید پرداخت ۲']);
     for (const link of links) expect(link.textContent).toContain(NEW_TAB);
+  });
+
+  it('renders nothing until a receipt has arrived', () => {
+    const { container } = render(box(ORDER_STATUSES.AWAITING_RECEIPT, []));
+    expect(container.innerHTML).toBe('');
   });
 
   it('keeps the receipts of a cancelled order on view, marked rejected', () => {

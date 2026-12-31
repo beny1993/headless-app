@@ -10,7 +10,7 @@
 // could only have been served by the bulk endpoint, which needs a dedicated
 // line. Each template has its own panel id behind its own env var, so order data
 // is never stuffed into the `#OTP#` template.
-import { SITE_FULL_NAME } from '@/constants';
+import { DEFAULT_SITE_NAME, SITE_FULL_NAME } from '@/constants';
 import { z } from 'zod';
 import { toLocalIranPhone } from '@/lib/auth/phone';
 import {
@@ -25,6 +25,8 @@ import { warnOnce } from '@/lib/warn-once';
 export const SMS_TEMPLATES = {
   OTP: 'otp',
   NEW_ORDER: 'new-order',
+  ORDER_CONFIRMED: 'order-confirmed',
+  ORDER_SHIPPED: 'order-shipped',
 } as const;
 
 export type SmsTemplate = (typeof SMS_TEMPLATES)[keyof typeof SMS_TEMPLATES];
@@ -41,13 +43,29 @@ export type NewOrderSmsMessage = {
   parameters: { ORDER: string; AMOUNT: string; METHOD: string };
 };
 
+/** The shopper's «پرداختی شما تأیید شد»: their order was accepted. */
+export type OrderConfirmedSmsMessage = {
+  template: typeof SMS_TEMPLATES.ORDER_CONFIRMED;
+  parameters: { ORDER: string };
+};
+
+/** The shopper's «تحویل پست داده شد», with the code to track the parcel by. */
+export type OrderShippedSmsMessage = {
+  template: typeof SMS_TEMPLATES.ORDER_SHIPPED;
+  parameters: { ORDER: string; TRACKING: string };
+};
+
 /**
  * One message as the seam carries it: which template, and the parameters that
  * template substitutes. A union rather than a loose `Record<string, string>` —
  * a parameter named for the wrong template is a delivered SMS with `#ORDER#`
  * still in it, and that is a compile error here instead.
  */
-export type SmsMessage = OtpSmsMessage | NewOrderSmsMessage;
+export type SmsMessage =
+  | OtpSmsMessage
+  | NewOrderSmsMessage
+  | OrderConfirmedSmsMessage
+  | OrderShippedSmsMessage;
 
 /** Everything a provider has to do: get one message to one number. */
 export type SmsSender = (to: string, message: SmsMessage) => Promise<void>;
@@ -66,6 +84,22 @@ export const otpSms = (code: string): OtpSmsMessage => ({
 export const newOrderSms = (
   parameters: NewOrderSmsMessage['parameters'],
 ): NewOrderSmsMessage => ({ template: SMS_TEMPLATES.NEW_ORDER, parameters });
+
+/** The shopper's order-accepted SMS, as the seam carries it. */
+export const orderConfirmedSms = (
+  parameters: OrderConfirmedSmsMessage['parameters'],
+): OrderConfirmedSmsMessage => ({
+  template: SMS_TEMPLATES.ORDER_CONFIRMED,
+  parameters,
+});
+
+/** The shopper's handed-to-the-post SMS, as the seam carries it. */
+export const orderShippedSms = (
+  parameters: OrderShippedSmsMessage['parameters'],
+): OrderShippedSmsMessage => ({
+  template: SMS_TEMPLATES.ORDER_SHIPPED,
+  parameters,
+});
 
 /** Providers with a driver behind them. */
 export const SMS_PROVIDERS = ['console', 'smsir'] as const;
@@ -103,6 +137,32 @@ export function newOrderMessage(
   );
 }
 
+/**
+ * The shopper's two order SMS, in Persian — the console driver's rendering of
+ * what their SMS.ir panel templates say. The order number and, once shipped,
+ * the tracking code: nothing else of the order travels, and no link — the
+ * shopper finds the order under their account, and a message with a URL is the
+ * shape SMS phishing imitates. The tracking code stays ASCII: it is copied
+ * into the post's site, which reads it so.
+ */
+export function orderConfirmedMessage(
+  parameters: OrderConfirmedSmsMessage['parameters'],
+): string {
+  return (
+    `${DEFAULT_SITE_NAME}: پرداختی شما برای سفارش ${parameters.ORDER} تأیید شد. ` +
+    `سفارش در حال آماده‌سازی است.`
+  );
+}
+
+export function orderShippedMessage(
+  parameters: OrderShippedSmsMessage['parameters'],
+): string {
+  return (
+    `${DEFAULT_SITE_NAME}: سفارش ${parameters.ORDER} تحویل پست داده شد. ` +
+    `کد رهگیری: ${parameters.TRACKING}`
+  );
+}
+
 /** The console driver's text for any message the seam carries. */
 const renderSms = (message: SmsMessage): string => {
   switch (message.template) {
@@ -110,6 +170,10 @@ const renderSms = (message: SmsMessage): string => {
       return otpMessage(message.parameters.OTP);
     case SMS_TEMPLATES.NEW_ORDER:
       return newOrderMessage(message.parameters);
+    case SMS_TEMPLATES.ORDER_CONFIRMED:
+      return orderConfirmedMessage(message.parameters);
+    case SMS_TEMPLATES.ORDER_SHIPPED:
+      return orderShippedMessage(message.parameters);
   }
 };
 
@@ -126,6 +190,13 @@ const REDACTED_LINES: Record<SmsTemplate, string> = {
   [SMS_TEMPLATES.NEW_ORDER]:
     '[sms:console] a new-order alert was handed to the console driver; the ' +
     'order and the number are redacted outside development.',
+  [SMS_TEMPLATES.ORDER_CONFIRMED]:
+    '[sms:console] an order-confirmed SMS was handed to the console driver; ' +
+    'the order and the number are redacted outside development.',
+  [SMS_TEMPLATES.ORDER_SHIPPED]:
+    '[sms:console] an order-shipped SMS was handed to the console driver; ' +
+    'the order, the tracking code and the number are redacted outside ' +
+    'development.',
 };
 
 /**
@@ -171,6 +242,10 @@ const SEND_TIMEOUT_MS = 10_000;
 const TEMPLATE_ENV_VARS: Record<SmsTemplate, VARS> = {
   [SMS_TEMPLATES.OTP]: VARS.APP_CONFIG_SMSIR_TEMPLATE_ID,
   [SMS_TEMPLATES.NEW_ORDER]: VARS.APP_CONFIG_SMSIR_ORDER_TEMPLATE_ID,
+  [SMS_TEMPLATES.ORDER_CONFIRMED]:
+    VARS.APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID,
+  [SMS_TEMPLATES.ORDER_SHIPPED]:
+    VARS.APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID,
 };
 
 /**
@@ -334,6 +409,21 @@ export function getSmsSender(): SmsSender {
   if (provider === 'console') warnIfMocked();
   return DRIVERS[provider]();
 }
+
+/**
+ * Whether `template` can go out at all on this deployment: always under the
+ * console driver, and under SMS.ir only once its panel id is set.
+ *
+ * For the shopper's order SMS, which are created on the SMS.ir panel by hand
+ * and later than the code that sends them — the same reason the order alert's
+ * id is not checked at boot. Until the id is set, the caller skips the send
+ * instead of making it fail and reporting one error per order to Sentry. A
+ * set-but-malformed id still fails the send loudly: that is a typo to fix,
+ * not a template not made yet.
+ */
+export const isSmsTemplateConfigured = (template: SmsTemplate): boolean =>
+  getConfiguredSmsProvider() === 'console' ||
+  getEnvVariable(TEMPLATE_ENV_VARS[template], false, '').trim() !== '';
 
 /** Dispatch one message through the configured driver. Rejects if it does. */
 export async function sendSms(

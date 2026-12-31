@@ -159,7 +159,11 @@ export async function settlePendingPayment(
   // is a new sale (see notifiesOnSettle). Un-awaited on purpose: the shopper is
   // waiting on the redirect this function returns into, and the sweep's counters
   // must not move because a provider hung. It never rejects.
-  if (notifiesOnSettle(outcome)) void notifyAdminsOfNewOrder(payment.orderId);
+  if (notifiesOnSettle(outcome)) {
+    // Not the shopper's «تأیید شد» SMS: that waits for the admin to accept
+    // the order (`adminMoveOrder`, `paid → processing`).
+    void notifyAdminsOfNewOrder(payment.orderId);
+  }
 
   return outcome;
 }

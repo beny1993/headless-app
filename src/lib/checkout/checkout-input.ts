@@ -107,7 +107,13 @@ const cartLineSchema = z.object({
  * checkout prefill is a field-for-field assignment with no mapping.
  */
 export const addressSchema = z.object({
-  recipientName: boundedText(MAX_RECIPIENT_NAME),
+  // A name, not just non-blank: `trim()` leaves a lone ZWNJ, which would store
+  // an invisible recipient — and, as the account's name, a blank that blocks
+  // every later order from naming it (`UserDao.fillBlankName`).
+  recipientName: boundedText(MAX_RECIPIENT_NAME).refine(
+    (value) => VISIBLE_CHAR.test(value),
+    { error: 'این فیلد را وارد کن.' },
+  ),
   recipientPhone: boundedText(MAX_RECIPIENT_PHONE),
   // The shared province contract, imported not restated — its `.max(INT4_MAX)`
   // cap must not drift, or the out-of-range → 500 hole the shipping story closed
@@ -125,7 +131,14 @@ export const addressSchema = z.object({
   // express this: a coerced schema's input type is `unknown`, not `number`.)
   provinceId: z.number().and(provinceIdParamSchema),
   city: boundedText(MAX_CITY),
-  postalCode: boundedText(MAX_POSTAL_CODE),
+  // Optional (Benyamin, 2026-11-03): many shoppers do not know theirs, and
+  // neither the post nor the courier needs it to deliver. Blank is absent.
+  // When given it is ten ASCII digits — clients normalize before sending, as
+  // they do the phone.
+  postalCode: optionalBoundedText(MAX_POSTAL_CODE).refine(
+    (value) => value === undefined || /^\d{10}$/.test(value),
+    { error: 'کد پستی باید ۱۰ رقم باشد.' },
+  ),
   addressLine: boundedText(MAX_ADDRESS_LINE),
 });
 

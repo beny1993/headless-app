@@ -21,18 +21,12 @@ import {
 } from 'lucide-react';
 import {
   cartTotal,
-  clearCart,
   getCart,
   getServerCart,
   lineTotal,
   subscribe,
 } from '@/features/storefront/cart/cart';
 import { CardToCardPanel, type CardToCardContent } from './card-to-card';
-import {
-  checkoutKeyFor,
-  forgetCheckoutKey,
-  type KeptKey,
-} from './checkout-key';
 import { OrderSummary, type SummaryLine } from './order-summary';
 import { ReceiptPicker } from './receipt-picker';
 import {
@@ -42,11 +36,10 @@ import {
   TextField,
 } from '@/components/ui/field';
 import { useHydrated } from '@/hooks/use-hydrated';
-import { ApiRequestError, postData, postForm } from '@/lib/api-client';
+import { postData } from '@/lib/api-client';
 import { normalizePostalCode, validateAddress } from '@/lib/account/address';
 import { reasonFrom, requestFieldErrors } from '@/lib/checkout/field-errors';
-import { REFUND_SENTENCE } from '@/lib/checkout/result-view';
-import { startZarinpalPayment } from '@/lib/checkout/start-zarinpal-payment';
+import { CHECKOUT_GENERIC_ERROR } from '@/lib/checkout/result-view';
 import {
   customerNoteSchema,
   MAX_CUSTOMER_NOTE,
@@ -55,21 +48,13 @@ import {
 import {
   API_PATHS,
   PATHS,
-  apiOrderReceiptsPath,
   checkoutResultPath,
   checkoutResumePath,
 } from '@/lib/constant/paths';
 import type { AddressResponse } from '@/lib/hono/routes/me-addresses';
-import type {
-  CheckoutResultResponse,
-  DiscountPreviewResponse,
-} from '@/lib/hono/routes/checkout';
+import type { DiscountPreviewResponse } from '@/lib/hono/routes/checkout';
 import type { ShippingRateResponse } from '@/lib/hono/routes/shipping';
-import {
-  ORDER_STATUSES,
-  PAYMENT_METHODS,
-  type PaymentMethod,
-} from '@/lib/orders/order-status';
+import { PAYMENT_METHODS, type PaymentMethod } from '@/lib/orders/order-status';
 import {
   COURIER_NOTE,
   COURIER_TEHRAN_ONLY,
@@ -79,35 +64,16 @@ import {
   POST_NOTE,
   type DeliveryMethod,
 } from '@/lib/orders/delivery-method';
-import { RECEIPT_UPLOAD_FAILED, receiptSchema } from '@/lib/orders/receipt';
 import { formatNumber, toPersianDigits } from '@/lib/format';
 import { STALE_PROVINCE_MESSAGE } from '@/lib/shipping/province-input';
-import { IMAGE_FIELD_NAME } from '@/lib/storage/image-upload';
 import { cn } from '@/lib/utils';
-
-/**
- * idle → submitting → (uploading, card to card) → redirecting. The button
- * disables off `idle`, and only a refused create ever returns to it. A
- * screenshot that fails to store parks the form at `receipt-failed`, from
- * where the button only resends it to the order already created — and a
- * resumed order (`?resume=`) starts there.
- */
-type Status =
-  'idle' | 'submitting' | 'uploading' | 'receipt-failed' | 'redirecting';
-
-/**
- * The server's own sentence for a refused receipt — a 4xx: the order moved on,
- * or the file was refused — else a generic one. A 5xx message is a
- * developer's, never a shopper's.
- */
-const receiptRefusal = (error: unknown): string =>
-  error instanceof ApiRequestError && error.status < 500
-    ? error.message
-    : RECEIPT_UPLOAD_FAILED;
+import {
+  useCheckoutSubmission,
+  type CheckoutRequest,
+  type ResumableOrder,
+} from './use-checkout-submission';
 
 const STEPS = ['اطلاعات', 'آدرس', 'پرداخت'] as const;
-
-const GENERIC_ERROR = 'ثبت سفارش انجام نشد. لطفاً دوباره تلاش کن.';
 
 const PROVINCE_HINT = 'هزینه ارسال بر اساس استان محاسبه می‌شود.';
 
@@ -128,23 +94,6 @@ const STEP_OF_FIELD: Record<string, number> = {
 
 /** `items.*` / `discountCode` (and anything unlisted) live on the last step. */
 const stepOfField = (path: string) => STEP_OF_FIELD[path] ?? 3;
-
-/**
- * A card-to-card order of the shopper's still waiting for its receipt, as the
- * checkout resumes it (`findResumableReceiptOrder`, read by the page): its own
- * lines and server totals, for the summary.
- */
-export type ResumableOrder = {
-  orderId: string;
-  deliveryMethod: DeliveryMethod;
-  /** The note it was placed with, shown read-only on the retry. */
-  customerNote: string | null;
-  lines: SummaryLine[];
-  subtotal: number;
-  discount: number;
-  shippingFee: number;
-  total: number;
-};
 
 /**
  * The ported checkout wizard: customer info → delivery address (province drives
@@ -240,17 +189,10 @@ export function CheckoutForm({
     resumedOrder?.deliveryMethod ?? DELIVERY_METHODS.POST,
   );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [topError, setTopError] = useState<string | undefined>();
-  // A create that got no answer — a 5xx, a dropped connection — may have
-  // placed the order: the alert says to look before trying again.
-  const [orderMayExist, setOrderMayExist] = useState(false);
   // Counts refused creates, so each one moves focus (the effect below).
   const [refusals, setRefusals] = useState(0);
-  const [status, setStatus] = useState<Status>(
-    resumedOrder ? 'receipt-failed' : 'idle',
-  );
   // "Save this address" — a best-effort write after the order is created; a
-  // failure never blocks the redirect (see `submit`).
+  // failure never blocks the redirect (`useCheckoutSubmission`).
   const [saveAddress, setSaveAddress] = useState(false);
   // Discount code. `applied` holds the SERVER-computed preview ({subtotal,
   // discount}) tagged with the code and cart it was computed for; the amount the
@@ -267,44 +209,38 @@ export function CheckoutForm({
   >(null);
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
-  // The card-to-card transfer's screenshot: a file that passed the byte check,
-  // or the refusal of the last one picked.
-  const [receipt, setReceipt] = useState<File | null>(null);
-  const [receiptError, setReceiptError] = useState<string | null>(null);
-  // A card-to-card order this form created whose screenshot did not store, or
-  // the resumed one: the form stays to resend it to this order — never to
-  // create another — and the summary shows the order, not the cart. A resumed
-  // order has no `address`: its «save this address» went with the old page.
-  const [placed, setPlaced] = useState<{
-    orderId: string;
-    deliveryMethod: DeliveryMethod;
-    customerNote: string | null;
-    address?: CheckoutInput['address'];
-    lines: SummaryLine[];
-    subtotal: number;
-    discount: number;
-    shippingFee: number;
-    total: number;
-  } | null>(resumedOrder);
-  // The resend's own double-click guard; `inFlight` stays set once an order
-  // exists, so the create can never run again.
-  const resending = useRef(false);
-
-  // The authoritative double-submit guard: set synchronously, so a second click
-  // in the same tick returns before `postData` runs — the disabled button is
-  // defense-in-depth, not the guarantee. Never sending a second create is the
-  // point; the server-side `Idempotency-Key` is the last line if one slips out.
-  // Set from the start for a resumed order, which exists already.
-  const inFlight = useRef(resumedOrder !== null);
+  const {
+    status,
+    placed,
+    topError,
+    orderMayExist,
+    receipt,
+    receiptError,
+    pickReceipt,
+    submit: submitOrder,
+    resendReceipt,
+  } = useCheckoutSubmission({
+    resumed: resumedOrder,
+    // A refused create: its fields on their inputs, a refused code on the
+    // code input, the earliest step with an error on screen, and focus moved
+    // (the effect below).
+    onRefused: (fields) => {
+      setFieldErrors(fields);
+      // A discountCode error belongs on the code input (in the summary card),
+      // not the wizard steps — surface it there and drop any stale preview.
+      if (fields.discountCode) {
+        setApplied(null);
+        setDiscountError(fields.discountCode);
+      }
+      // Jump to the earliest step that has an error so it is on screen.
+      const steps = Object.keys(fields).map(stepOfField);
+      if (steps.length > 0) setStep(Math.min(...steps));
+      setRefusals((count) => count + 1);
+    },
+  });
   const topAlert = useRef<HTMLParagraphElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const page = useRef<HTMLElement>(null);
-  // The Idempotency-Keys, one per checkout body: a key is resent by every
-  // retry of its body — after a reload too (`checkout-key.ts`) — and dropped
-  // once its order is created. A refusal does not consume it, so the retry
-  // carries the same key. This is their in-memory copy, for when storage
-  // throws.
-  const keptKeys = useRef<KeptKey[]>([]);
 
   const selectedRate =
     rates.find((rate) => String(rate.provinceId) === provinceId) ?? null;
@@ -434,11 +370,17 @@ export function CheckoutForm({
       setApplied({ ...result, code: trimmed, signature: cartSignature });
     } catch (error) {
       setApplied(null);
-      const { fields, message } = requestFieldErrors(error, GENERIC_ERROR);
+      const { fields, message } = requestFieldErrors(
+        error,
+        CHECKOUT_GENERIC_ERROR,
+      );
       // Another field's entry is a 400's English zod text; the envelope's own
       // `message` is the Persian sentence for it.
       setDiscountError(
-        fields.discountCode ?? message ?? reasonFrom(error) ?? GENERIC_ERROR,
+        fields.discountCode ??
+          message ??
+          reasonFrom(error) ??
+          CHECKOUT_GENERIC_ERROR,
       );
     } finally {
       setApplying(false);
@@ -468,7 +410,7 @@ export function CheckoutForm({
     setRecipientPhone(address.recipientPhone);
     setProvinceId(String(address.provinceId));
     setCity(address.city);
-    setPostalCode(address.postalCode);
+    setPostalCode(address.postalCode ?? '');
     setAddressLine(address.addressLine);
     setSaveAddress(false);
     setFieldErrors({});
@@ -512,7 +454,8 @@ export function CheckoutForm({
     if (which === 3) {
       const note = customerNoteSchema.safeParse(customerNote);
       if (!note.success) {
-        errors.customerNote = note.error.issues[0]?.message ?? GENERIC_ERROR;
+        errors.customerNote =
+          note.error.issues[0]?.message ?? CHECKOUT_GENERIC_ERROR;
       }
     }
     setFieldErrors((prev) => ({ ...prev, ...errors }));
@@ -527,205 +470,40 @@ export function CheckoutForm({
   const goBack = () =>
     setStep(step === 3 && skipAddress ? 1 : Math.max(1, step - 1));
 
-  /** Stores the screenshot on the order; on failure says why, under the picker. */
-  const storeReceipt = async (orderId: string, file: File) => {
-    setStatus('uploading');
-    try {
-      const form = new FormData();
-      // Named «receipt», never the shopper's own file name.
-      form.append(IMAGE_FIELD_NAME, file, 'receipt');
-      await postForm(apiOrderReceiptsPath(orderId), form, receiptSchema);
-      return true;
-    } catch (error) {
-      // 409: the order takes no receipt any more — cancelled while the retry
-      // waited, or its receipts are full. A resend could only be refused
-      // again; the order's page says where it stands, and why.
-      if (error instanceof ApiRequestError && error.status === 409) {
-        setStatus('redirecting');
-        router.replace(checkoutResultPath(orderId));
-        return false;
-      }
-      setReceiptError(receiptRefusal(error));
-      setStatus('receipt-failed');
-      return false;
-    }
-  };
+  /** «ثبت سفارش»: the fields, checked, as the create's body. */
+  const submit = () =>
+    submitOrder((): CheckoutRequest | null => {
+      if (!validateStep(3)) return null;
+      const note = customerNoteSchema.safeParse(customerNote).data;
+      const postal = normalizePostalCode(postalCode);
+      const body: CheckoutInput = {
+        items: lines.map((line) => ({
+          productId: line.productId,
+          qty: line.qty,
+        })),
+        address: {
+          recipientName: recipientName.trim(),
+          recipientPhone: recipientPhone.trim(),
+          provinceId: Number(provinceId),
+          city: city.trim(),
+          // Only when there is one, like the note below: the body hashed for
+          // the Idempotency-Key is the address the server stores.
+          ...(postal ? { postalCode: postal } : {}),
+          addressLine: addressLine.trim(),
+        },
+        paymentMethod,
+        deliveryMethod,
+        // Only when a code is present — the server re-validates and claims it
+        // atomically, whatever the preview showed.
+        ...(discountCode.trim() ? { discountCode: discountCode.trim() } : {}),
+        // As the server will store it (validateStep(3) passed, so it parses),
+        // and only when there is one: a checkout without a note sends the body
+        // — and keeps the Idempotency-Key — it always did.
+        ...(note ? { customerNote: note } : {}),
+      };
 
-  // Best-effort "save this address": the order already snapshotted the
-  // address, so this only adds it to the address book. Swallowed on failure
-  // (e.g. the per-user cap) — it must never block or fail the redirect after.
-  const saveToAddressBook = async (address?: CheckoutInput['address']) => {
-    if (!saveAddress || !address) return;
-    try {
-      await postData<AddressResponse>(API_PATHS.ME_ADDRESSES, address);
-    } catch {
-      // intentionally ignored — checkout succeeded; saving is a convenience
-    }
-  };
-
-  /** «ارسال دوباره رسید»: the screenshot again, to the order already created. */
-  const resendReceipt = async () => {
-    if (!placed || !receipt || resending.current) return;
-    resending.current = true;
-    const stored = await storeReceipt(placed.orderId, receipt);
-    resending.current = false;
-    if (!stored) return;
-    setStatus('redirecting');
-    await saveToAddressBook(placed.address);
-    // Replaces the retry in history: Back never returns to it for an order
-    // its screenshot has now accepted.
-    router.replace(checkoutResultPath(placed.orderId));
-  };
-
-  const submit = async () => {
-    if (inFlight.current) return; // authoritative double-submit guard
-    if (!validateStep(3)) return;
-    inFlight.current = true;
-    setStatus('submitting');
-    setTopError(undefined);
-    setOrderMayExist(false);
-
-    const note = customerNoteSchema.safeParse(customerNote).data;
-    const body: CheckoutInput = {
-      items: lines.map((line) => ({
-        productId: line.productId,
-        qty: line.qty,
-      })),
-      address: {
-        recipientName: recipientName.trim(),
-        recipientPhone: recipientPhone.trim(),
-        provinceId: Number(provinceId),
-        city: city.trim(),
-        postalCode: normalizePostalCode(postalCode),
-        addressLine: addressLine.trim(),
-      },
-      paymentMethod,
-      deliveryMethod,
-      // Only when a code is present — the server re-validates and claims it
-      // atomically, whatever the preview showed.
-      ...(discountCode.trim() ? { discountCode: discountCode.trim() } : {}),
-      // As the server will store it (validateStep(3) passed, so it parses),
-      // and only when there is one: a checkout without a note sends the body
-      // — and keeps the Idempotency-Key — it always did.
-      ...(note ? { customerNote: note } : {}),
-    };
-
-    const idempotencyKey = await checkoutKeyFor(JSON.stringify(body), keptKeys);
-
-    // The create is the only call whose failure re-enables the form: nothing
-    // after its 2xx may, or a retry would place a second order.
-    let order: CheckoutResultResponse;
-    try {
-      order = await postData<CheckoutResultResponse>(API_PATHS.CHECKOUT, body, {
-        'Idempotency-Key': idempotencyKey,
-      });
-    } catch (error) {
-      // No order this form knows of — release the guard, keep the key so a
-      // retry of the same checkout stays idempotent, and re-enable the form.
-      inFlight.current = false;
-      setStatus('idle');
-
-      // 422 (server refused a well-formed body) and 400 (body failed the zod
-      // schema) both carry `field: message` errors — map either to its input.
-      // Anything with no matching field (e.g. a missing-Idempotency-Key 400)
-      // is the request's own `message`, for the top-level alert below.
-      const { fields, message } = requestFieldErrors(error, GENERIC_ERROR);
-      setFieldErrors(fields);
-      // A discountCode error belongs on the code input (in the summary card),
-      // not the wizard steps — surface it there and drop any stale preview.
-      if (fields.discountCode) {
-        setApplied(null);
-        setDiscountError(fields.discountCode);
-      }
-      // Field errors on an input show inline; everything else goes to the
-      // top-level alert: `items.*` (a cart line), `paymentMethod` (where
-      // createOrder's per-user caps and the online-payment refusal land — the
-      // payment radios have no error slot, so the message would otherwise be
-      // parsed, kept, and shown nowhere) and the request's own message.
-      const top = Object.entries(fields)
-        .filter(
-          ([path]) =>
-            path.startsWith('items.') ||
-            path === 'paymentMethod' ||
-            path === 'deliveryMethod',
-        )
-        .map(([, fieldMessage]) => fieldMessage);
-      if (message) top.push(message);
-      // A 4xx is the server's refusal: nothing was created. Anything else — a
-      // 5xx, a dropped connection — leaves the outcome unknown and the order
-      // may exist, so the alert says to look before trying again instead.
-      const refused =
-        error instanceof ApiRequestError &&
-        error.status >= 400 &&
-        error.status < 500;
-      // The refund line goes only beside a refusal that blocks the order —
-      // a cart line, the method or a cap, the request's own message — where
-      // a card-to-card shopper may have transferred already. A refusal of
-      // fields they can fix has none: it shows on those fields.
-      if (refused && paymentMethod === PAYMENT_METHODS.COD && top.length > 0) {
-        top.push(REFUND_SENTENCE);
-      }
-      setOrderMayExist(!refused);
-      setTopError(refused && top.length > 0 ? top.join(' ') : undefined);
-      // Jump to the earliest step that has an error so it is on screen.
-      const steps = Object.keys(fields).map(stepOfField);
-      if (steps.length > 0) setStep(Math.min(...steps));
-      setRefusals((count) => count + 1);
-      return;
-    }
-
-    // 2xx: the order exists and its stock is reserved. From here every path
-    // ends on this order's own page. The cart is cleared first, before the
-    // upload or any gateway hop: an empty cart sends a fresh /checkout to the
-    // shop (the effect above), so it offers nothing to submit again.
-    clearCart();
-    forgetCheckoutKey(idempotencyKey, keptKeys); // consumed: this body is new again
-    // The answer's status and the method on screen decide what follows: the
-    // upload only for card to card answered `awaiting_receipt`, the gateway
-    // only for Zarinpal answered `pending_payment`, and anything else
-    // straight to the order's page.
-    const screenshot =
-      order.status === ORDER_STATUSES.AWAITING_RECEIPT &&
-      paymentMethod === PAYMENT_METHODS.COD
-        ? receipt
-        : null;
-    const toGateway =
-      order.status === ORDER_STATUSES.PENDING_PAYMENT &&
-      paymentMethod === PAYMENT_METHODS.ZARINPAL;
-    setStatus(screenshot ? 'uploading' : 'redirecting');
-
-    // The screenshot accepts the card-to-card order. A refusal or a dropped
-    // connection keeps the shopper here, the refusal under the picker, to
-    // resend it to this same order (`resendReceipt`).
-    if (screenshot && !(await storeReceipt(order.orderId, screenshot))) {
-      setPlaced({
-        orderId: order.orderId,
-        deliveryMethod: order.deliveryMethod,
-        customerNote: body.customerNote ?? null,
-        address: body.address,
-        lines: summaryLines,
-        subtotal: order.subtotal,
-        discount: order.discount,
-        shippingFee: order.shippingFee,
-        total: order.total,
-      });
-      return;
-    }
-    setStatus('redirecting');
-    await saveToAddressBook(body.address);
-
-    if (toGateway) {
-      try {
-        await startZarinpalPayment(order.orderId);
-      } catch {
-        // The order is created (pending_payment); starting the gateway failed.
-        // Land on the result page — it shows "pending" and a retry button.
-        router.push(checkoutResultPath(order.orderId));
-      }
-    } else {
-      router.push(checkoutResultPath(order.orderId));
-    }
-  };
+      return { body, lines: summaryLines, saveAddress };
+    });
 
   const busy = status !== 'idle';
   const errorId = `${fieldId}-top-error`;
@@ -987,7 +765,7 @@ export function CheckoutForm({
 
                 <TextField
                   id={`${fieldId}-postal`}
-                  label="کد پستی"
+                  label="کد پستی (اختیاری)"
                   value={postalCode}
                   onChange={(v) => {
                     setPostalCode(v);
@@ -1210,10 +988,7 @@ export function CheckoutForm({
                       file={receipt}
                       error={receiptError}
                       disabled={busy && status !== 'receipt-failed'}
-                      onPick={(pick) => {
-                        setReceipt(pick.file);
-                        setReceiptError(pick.error);
-                      }}
+                      onPick={pickReceipt}
                     />
                   </>
                 )}
@@ -1339,7 +1114,9 @@ export function CheckoutForm({
                 ) : activeDiscount && activeDiscount.discount > 0 ? (
                   <p className="text-success-strong mt-1.5 flex items-center gap-1 text-xs">
                     <Check size={12} className="shrink-0" aria-hidden="true" />{' '}
-                    کد تخفیف اعمال شد.
+                    {activeDiscount.hasSaleItems
+                      ? 'کد تخفیف اعمال شد؛ کالاهای حراج شامل کد نمی‌شوند.'
+                      : 'کد تخفیف اعمال شد.'}
                   </p>
                 ) : activeDiscount ? (
                   <p className="text-muted-foreground mt-1.5 text-xs">

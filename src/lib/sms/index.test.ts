@@ -3,12 +3,18 @@ import {
   consoleSmsDriver,
   createSmsIrDriver,
   getSmsSender,
+  isSmsTemplateConfigured,
   newOrderMessage,
   newOrderSms,
   otpMessage,
+  orderConfirmedMessage,
+  orderConfirmedSms,
+  orderShippedMessage,
+  orderShippedSms,
   otpSms,
   sendOtpSms,
   SMS_PROVIDERS,
+  SMS_TEMPLATES,
 } from './index';
 
 const PHONE = '+989121234567';
@@ -612,6 +618,157 @@ describe('createSmsIrDriver', () => {
       fetchMock.mockResolvedValueOnce(reply(10, 401, 'خطا'));
 
       await expect(sendOtpSms(PHONE, '482913')).rejects.toThrow();
+    });
+  });
+});
+
+describe('the shopper’s order SMS', () => {
+  const CONFIRMED = { ORDER: '۱۰۲۴' } as const;
+  const SHIPPED = { ORDER: '۱۰۲۴', TRACKING: '123456789012345678901234' };
+
+  describe('orderConfirmedMessage', () => {
+    it('says the payment was confirmed, with the order number', () => {
+      const text = orderConfirmedMessage(CONFIRMED);
+      expect(text).toContain('پرداختی شما');
+      expect(text).toContain('تأیید شد');
+      expect(text).toContain('۱۰۲۴');
+    });
+
+    it('carries no link', () => {
+      expect(orderConfirmedMessage(CONFIRMED)).not.toMatch(/https?:|www\./);
+    });
+  });
+
+  describe('orderShippedMessage', () => {
+    it('says it was handed to the post, with the order and the code', () => {
+      const text = orderShippedMessage(SHIPPED);
+      expect(text).toContain('تحویل پست داده شد');
+      expect(text).toContain('۱۰۲۴');
+      expect(text).toContain(SHIPPED.TRACKING);
+    });
+
+    it('carries no link', () => {
+      expect(orderShippedMessage(SHIPPED)).not.toMatch(/https?:|www\./);
+    });
+  });
+
+  it('builds each message for its own template', () => {
+    expect(orderConfirmedSms(CONFIRMED)).toEqual({
+      template: SMS_TEMPLATES.ORDER_CONFIRMED,
+      parameters: CONFIRMED,
+    });
+    expect(orderShippedSms(SHIPPED)).toEqual({
+      template: SMS_TEMPLATES.ORDER_SHIPPED,
+      parameters: SHIPPED,
+    });
+  });
+
+  describe('under the console driver', () => {
+    const load = async (nodeEnv: string) => {
+      vi.stubEnv('NODE_ENV', nodeEnv);
+      vi.resetModules();
+      return import('./index');
+    };
+    let log: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      vi.restoreAllMocks();
+    });
+
+    it('prints both in development, rendered', async () => {
+      const sms = await load('development');
+      await sms.consoleSmsDriver(PHONE, sms.orderConfirmedSms(CONFIRMED));
+      await sms.consoleSmsDriver(PHONE, sms.orderShippedSms(SHIPPED));
+      expect(log.mock.calls[0]!.join(' ')).toContain(
+        orderConfirmedMessage(CONFIRMED),
+      );
+      expect(log.mock.calls[1]!.join(' ')).toContain(
+        orderShippedMessage(SHIPPED),
+      );
+    });
+
+    it('redacts the order, the code and the number outside development', async () => {
+      const sms = await load('production');
+      await sms.consoleSmsDriver(PHONE, sms.orderShippedSms(SHIPPED));
+      const printed = log.mock.calls[0]!.join(' ');
+      expect(printed).toContain('order-shipped');
+      expect(printed).not.toContain(SHIPPED.TRACKING);
+      expect(printed).not.toContain('۱۰۲۴');
+      expect(printed).not.toContain(PHONE);
+    });
+  });
+
+  describe('isSmsTemplateConfigured', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('is always true under the console driver — it prints, it never fails', () => {
+      vi.stubEnv('APP_CONFIG_SMS_PROVIDER', 'console');
+      vi.stubEnv('APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID', '');
+      expect(isSmsTemplateConfigured(SMS_TEMPLATES.ORDER_SHIPPED)).toBe(true);
+    });
+
+    it.each(['', '   '])(
+      'is false under SMS.ir while the template id is %j',
+      (id) => {
+        vi.stubEnv('APP_CONFIG_SMS_PROVIDER', 'smsir');
+        vi.stubEnv('APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID', id);
+        expect(isSmsTemplateConfigured(SMS_TEMPLATES.ORDER_CONFIRMED)).toBe(
+          false,
+        );
+      },
+    );
+
+    it('is true under SMS.ir once the id is set, even malformed — that send fails loudly', () => {
+      vi.stubEnv('APP_CONFIG_SMS_PROVIDER', 'smsir');
+      vi.stubEnv('APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID', 'abc');
+      expect(isSmsTemplateConfigured(SMS_TEMPLATES.ORDER_SHIPPED)).toBe(true);
+    });
+  });
+
+  describe('over SMS.ir', () => {
+    let fetchMock: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      vi.stubEnv('APP_CONFIG_SMSIR_API_KEY', 'test-key');
+      vi.stubEnv('APP_CONFIG_SMSIR_TEMPLATE_ID', '100200');
+      vi.stubEnv('APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID', '300400');
+      vi.stubEnv('APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID', '500600');
+      fetchMock = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ status: 1, message: 'موفق' }), {
+            status: 200,
+          }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+    const body = () => JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
+
+    it('sends the confirmed SMS through its own template', async () => {
+      await createSmsIrDriver()(PHONE, orderConfirmedSms(CONFIRMED));
+      expect(body()).toEqual({
+        mobile: '09121234567',
+        templateId: 300400,
+        parameters: [{ name: 'ORDER', value: '۱۰۲۴' }],
+      });
+    });
+
+    it('sends the shipped SMS with the order and the tracking code', async () => {
+      await createSmsIrDriver()(PHONE, orderShippedSms(SHIPPED));
+      expect(body()).toEqual({
+        mobile: '09121234567',
+        templateId: 500600,
+        parameters: [
+          { name: 'ORDER', value: '۱۰۲۴' },
+          { name: 'TRACKING', value: SHIPPED.TRACKING },
+        ],
+      });
     });
   });
 });

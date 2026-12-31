@@ -1,0 +1,59 @@
+# Weekly dependency updates (Benyamin, 2026-12-07: Dependabot opens the PRs,
+# and a Monday review run reads each one's changelog and reports any breaking
+# change in the project thread before anything is merged).
+#
+# PRs target `develop`, so a merge reaches staging first, never production.
+# Every PR runs the same gates as a deploy (`.github/workflows/gates.yml`).
+version: 2
+updates:
+  - package-ecosystem: npm # pnpm-lock.yaml is detected from the npm ecosystem
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Asia/Tehran
+    commit-message:
+      prefix: chore
+      prefix-development: chore
+      include: scope
+    labels: [dependencies]
+    groups:
+      # One PR for everything that should be safe; each major gets its own.
+      minor-and-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      # Majors that are known and held, each removed when its story starts:
+      # - Node runs 24 (`.nvmrc`); the types follow the runtime, not npm latest.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+      # Sentry 11 touches the privacy contract in src/lib/sentry.ts; it also
+      # lets the `glob` and `@opentelemetry/api` overrides in
+      # pnpm-workspace.yaml go.
+      - dependency-name: '@sentry/*'
+        update-types: [version-update:semver-major]
+      - dependency-name: glob
+        update-types: [version-update:semver-major]
+      # typescript-eslint 8 peers on typescript <6.1, so 6.1 is held too.
+      - dependency-name: typescript
+        update-types:
+          [version-update:semver-major, version-update:semver-minor]
+      # Transitive and pinned by the override in pnpm-workspace.yaml.
+      - dependency-name: '@opentelemetry/api'
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Asia/Tehran
+    commit-message:
+      prefix: ci
+    labels: [dependencies]
+    groups:
+      actions:
+        patterns: ['*']

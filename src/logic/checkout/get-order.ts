@@ -8,8 +8,11 @@
 //     returns `null`, which the route answers 404, the same as a missing order:
 //     404-not-403 so the read never leaks that someone else's order exists.
 //   · **Projection, never the raw row.** A payment row holds gateway secrets
-//     (`authority`, `cardPan`, `gatewayResponse`, `failureReason`, `refId`); this
-//     returns only `{ method, status, paidAt }`, so those can never reach a client.
+//     (`authority`, `cardPan`, `gatewayResponse`, `failureReason`); this returns
+//     only `{ method, status, paidAt, reference }`, so those can never reach a
+//     client. `reference` is «شناسه پرداخت» (`paymentReference`): Zarinpal's
+//     ref id once verified — the receipt number the gateway itself shows the
+//     payer, so no secret — or the shop's own for card to card.
 //     A receipt row holds its storage key; this returns only `{ id, createdAt }`.
 import { OrderDao } from '@/db/dao/OrderDao';
 import { PaymentDao } from '@/db/dao/PaymentDao';
@@ -17,12 +20,19 @@ import { ProductDao } from '@/db/dao/ProductDao';
 import { ReceiptDao } from '@/db/dao/ReceiptDao';
 import type { OrderItem, OrderWithItems } from '@/db/schema/orders';
 import type { PaymentMethod, PaymentStatus } from '@/lib/orders/order-status';
+import { paymentReference } from '@/lib/orders/payment-reference';
 
 /** A payment attempt as a customer may see it — no gateway secrets. */
 export type SafePayment = {
   method: PaymentMethod;
   status: PaymentStatus;
   paidAt: Date | null;
+  /**
+   * «شناسه پرداخت» (`paymentReference`): the shop's own for card to card, the
+   * gateway's ref id for a verified Zarinpal payment — printed on the payer's
+   * bank receipt anyway, so not a secret. The authority never travels here.
+   */
+  reference: string | null;
 };
 
 /**
@@ -61,6 +71,7 @@ export const getOwnedOrder = async (
       method: payment.method,
       status: payment.status,
       paidAt: payment.paidAt,
+      reference: paymentReference(payment),
     }),
   );
   const receipts: SafeReceipt[] = (await ReceiptDao.listByOrder(orderId)).map(

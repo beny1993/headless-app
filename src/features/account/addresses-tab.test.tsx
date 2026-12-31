@@ -115,6 +115,62 @@ describe('AddressesTab — an address on a deactivated province', () => {
   });
 });
 
+describe('AddressesTab — an address saved without a postal code', () => {
+  it('shows no postal-code line and opens the editor with the field blank', () => {
+    render(
+      <AddressesTab
+        addresses={[{ ...address, provinceId: 1, postalCode: null }]}
+        onAddressesChange={vi.fn()}
+        provinces={[{ provinceId: 1, name: 'تهران' }]}
+      />,
+    );
+
+    expect(screen.queryByText(/کد پستی:/)).toBeNull();
+    click('account-addresses-edit');
+    expect(
+      (screen.getByLabelText('کد پستی (اختیاری)') as HTMLInputElement).value,
+    ).toBe('');
+  });
+
+  it('saves a new address with the postal code left blank', async () => {
+    postData.mockResolvedValue({
+      ...address,
+      id: 'address-2',
+      postalCode: null,
+    });
+    render(
+      <AddressesTab
+        addresses={[]}
+        onAddressesChange={vi.fn()}
+        provinces={[{ provinceId: 1, name: 'تهران' }]}
+      />,
+    );
+
+    click('account-addresses-add');
+    fireEvent.change(screen.getByLabelText('نام و نام خانوادگی گیرنده'), {
+      target: { value: 'سارا محمدی' },
+    });
+    fireEvent.change(screen.getByLabelText('شماره تماس گیرنده'), {
+      target: { value: '09120000000' },
+    });
+    fireEvent.change(screen.getByLabelText('استان'), {
+      target: { value: '1' },
+    });
+    fireEvent.change(screen.getByLabelText('شهر'), {
+      target: { value: 'تهران' },
+    });
+    fireEvent.change(screen.getByLabelText('آدرس کامل'), {
+      target: { value: 'خیابان آزمایشی، پلاک ۱۲' },
+    });
+    await act(async () => {
+      click('account-addresses-save');
+    });
+
+    expect(postData).toHaveBeenCalledOnce();
+    expect(screen.queryByText('کد پستی باید ۱۰ رقم باشد.')).toBeNull();
+  });
+});
+
 describe('AddressesTab — a save the server refuses', () => {
   it('shows the field error under its field, the rest on top, and frees the button', async () => {
     const cityError = 'نام شهر معتبر نیست.';

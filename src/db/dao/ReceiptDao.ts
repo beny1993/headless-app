@@ -77,7 +77,7 @@ export class ReceiptDao {
 
   /**
    * Records a receipt while the order holds fewer than `limit`, else `null`.
-   * The caller holds the order's row lock (`OrderDao.lockForReceipt`), which
+   * The caller holds the order's row lock (`OrderDao.lockFacts`), which
    * is what makes the count and the insert one step: two uploads racing for
    * the last slot queue on that lock, and the second one counts the first.
    */

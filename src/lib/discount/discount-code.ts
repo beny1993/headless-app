@@ -75,6 +75,22 @@ export const computeDiscount = (
   return Math.min(Math.max(raw, 0), subtotal);
 };
 
+/**
+ * The part of a cart a discount code applies to: the lines WITHOUT a «was»
+ * price. A sale-priced product (`oldPrice` set, by the campaign or by hand) is
+ * already discounted, and a code does not stack on it (Benyamin, 2026-11-21).
+ * The code's percent, its fixed amount's clamp and its minimum order are all
+ * measured against this figure, never the whole subtotal. One function for the
+ * preview and the order, so the two cannot disagree.
+ */
+export const discountableSubtotal = (
+  lines: readonly { price: number; oldPrice: number | null; qty: number }[],
+): number =>
+  lines.reduce(
+    (sum, line) => (line.oldPrice === null ? sum + line.price * line.qty : sum),
+    0,
+  );
+
 /** Persian, user-facing — surfaced on the admin form's fields. */
 const MESSAGES = {
   code: 'کد تخفیف فقط با حروف انگلیسی، عدد و خط تیره (بدون فاصله).',

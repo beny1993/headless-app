@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { formatJalaliDateTime } from '@/lib/format';
 import {
+  isShopperCancellable,
   ORDER_STATUS_VALUES,
   ORDER_STATUSES,
+  PAYMENT_METHOD_VALUES,
   PAYMENT_METHODS,
+  PAYMENT_STATUSES,
   type OrderStatus,
+  type PaymentMethod,
+  type PaymentStatus,
 } from '@/lib/orders/order-status';
-import { cancellationNote, resultCopy, resultView } from './result-view';
+import { DELIVERY_METHODS } from '@/lib/orders/delivery-method';
+import { orderStageBadge } from '@/lib/orders/order-status-display';
+import {
+  cancellationNote,
+  REFUND_SENTENCE,
+  resultCopy,
+  resultView,
+  shopperOrderView,
+} from './result-view';
 
 describe('resultView', () => {
   it('maps paid and processing to the success view without a retry', () => {
@@ -68,7 +82,13 @@ describe('resultCopy — card to card', () => {
     receiptCount = 1,
   ) =>
     resultCopy(
-      { status, paymentMethod: PAYMENT_METHODS.COD, cancellationReason },
+      {
+        status,
+        paymentMethod: PAYMENT_METHODS.COD,
+        deliveryMethod: DELIVERY_METHODS.POST,
+        isPaid: false,
+        cancellationReason,
+      },
       receiptCount,
     );
 
@@ -133,6 +153,8 @@ describe('resultCopy — Zarinpal, unchanged', () => {
       {
         status,
         paymentMethod: PAYMENT_METHODS.ZARINPAL,
+        deliveryMethod: DELIVERY_METHODS.POST,
+        isPaid: status === ORDER_STATUSES.PAID,
         cancellationReason: null,
       },
       0,
@@ -187,5 +209,171 @@ describe('cancellationNote', () => {
         cancellationReason: 'ناموجود شد.',
       }),
     ).toBe('دلیل: ناموجود شد.');
+  });
+});
+
+describe('shopperOrderView — what both shopper order pages show', () => {
+  const PAID = PAYMENT_STATUSES.PAID;
+  const PENDING = PAYMENT_STATUSES.PENDING;
+  const FAILED = PAYMENT_STATUSES.FAILED;
+  const view = (
+    status: OrderStatus,
+    {
+      paymentMethod = PAYMENT_METHODS.COD,
+      payments = [PENDING],
+      receipts = 0,
+      cancellationReason = null,
+    }: {
+      paymentMethod?: PaymentMethod;
+      payments?: PaymentStatus[];
+      receipts?: number;
+      cancellationReason?: string | null;
+    } = {},
+  ) =>
+    shopperOrderView({
+      status,
+      paymentMethod,
+      deliveryMethod: DELIVERY_METHODS.POST,
+      cancellationReason,
+      payments: payments.map((paymentStatus, index) => ({
+        status: paymentStatus,
+        reference: `ref-${index}`,
+      })),
+      receipts: Array.from({ length: receipts }, (_, index) => ({
+        id: `receipt-${index}`,
+        createdAt: new Date(`2026-10-02T09:3${index}:00.000Z`),
+      })),
+    });
+
+  it('sends a waiting card-to-card order back to the checkout for its receipt, with the support number', () => {
+    const waiting = view(ORDER_STATUSES.AWAITING_RECEIPT);
+    expect(waiting).toMatchObject({
+      sendReceipt: true,
+      retry: false,
+      support: true,
+      receipts: [],
+    });
+    expect(waiting.copy.title).toBe('سفارش هنوز پذیرفته نشده است');
+  });
+
+  it('asks for «ارسال رسید» on exactly the order still waiting for its receipt', () => {
+    for (const status of ORDER_STATUS_VALUES) {
+      expect(view(status).sendReceipt).toBe(
+        status === ORDER_STATUSES.AWAITING_RECEIPT,
+      );
+    }
+  });
+
+  it('offers a payment retry on exactly an unpaid gateway order', () => {
+    for (const status of ORDER_STATUS_VALUES) {
+      expect(
+        view(status, { paymentMethod: PAYMENT_METHODS.ZARINPAL }).retry,
+      ).toBe(status === ORDER_STATUSES.PENDING_PAYMENT);
+    }
+  });
+
+  it('offers «لغو سفارش» on exactly the orders the server lets the shopper cancel', () => {
+    for (const status of ORDER_STATUS_VALUES) {
+      expect(view(status).cancel).toBe(isShopperCancellable(status));
+    }
+    expect(view(ORDER_STATUSES.AWAITING_RECEIPT).cancel).toBe(true);
+    expect(view(ORDER_STATUSES.PENDING_PAYMENT).cancel).toBe(true);
+    expect(view(ORDER_STATUSES.PROCESSING).cancel).toBe(false);
+  });
+
+  it('dates the receipts the checkout uploaded, oldest first', () => {
+    const accepted = view(ORDER_STATUSES.PROCESSING, { receipts: 2 });
+    expect(accepted.receipts).toEqual([
+      {
+        id: 'receipt-0',
+        uploadedAt: formatJalaliDateTime(new Date('2026-10-02T09:30:00.000Z')),
+      },
+      {
+        id: 'receipt-1',
+        uploadedAt: formatJalaliDateTime(new Date('2026-10-02T09:31:00.000Z')),
+      },
+    ]);
+    expect(accepted.copy.sub).toBe(
+      'رسید دریافت شد و سفارش پذیرفته شد؛ پس از بررسی رسید، ارسال می‌شود.',
+    );
+  });
+
+  it('reads the badge and the copy off the stage: a confirmed transfer is paid', () => {
+    const confirmed = view(ORDER_STATUSES.PROCESSING, {
+      payments: [PAID],
+      receipts: 1,
+    });
+    expect(confirmed.stage.isPaid).toBe(true);
+    expect(confirmed.badge).toEqual(orderStageBadge(confirmed.stage));
+    expect(confirmed.copy.sub).toBe(
+      'پرداخت شما تأیید شد و سفارش در حال آماده‌سازی است.',
+    );
+    expect(view(ORDER_STATUSES.PROCESSING).badge.label).toBe(
+      'رسید دریافت شد، در انتظار بررسی',
+    );
+  });
+
+  describe('a cancelled order (the account page banner)', () => {
+    it('gives a card-to-card shopper the reason, the way back to a transfer, and the support number', () => {
+      expect(
+        view(ORDER_STATUSES.CANCELLED, { cancellationReason: 'ناموجود شد' })
+          .cancelled,
+      ).toEqual({
+        note: `دلیل: ناموجود شد. ${REFUND_SENTENCE}`,
+        refund: true,
+      });
+    });
+
+    it('gives a gateway shopper the reason alone, with no support number', () => {
+      expect(
+        view(ORDER_STATUSES.CANCELLED, {
+          paymentMethod: PAYMENT_METHODS.ZARINPAL,
+          cancellationReason: 'ناموجود شد',
+        }).cancelled,
+      ).toEqual({ note: 'دلیل: ناموجود شد.', refund: false });
+    });
+
+    it('has no banner for any other status', () => {
+      for (const status of ORDER_STATUS_VALUES) {
+        if (status === ORDER_STATUSES.CANCELLED) continue;
+        expect(view(status).cancelled).toBeNull();
+      }
+    });
+  });
+
+  it('puts the support number under the result page of every order not placed and live', () => {
+    for (const status of ORDER_STATUS_VALUES) {
+      for (const paymentMethod of PAYMENT_METHOD_VALUES) {
+        expect(view(status, { paymentMethod }).support).toBe(
+          resultView(status).kind !== 'success',
+        );
+      }
+    }
+  });
+
+  describe('the payment line (the account page)', () => {
+    it('shows the settled payment over later attempts', () => {
+      expect(
+        view(ORDER_STATUSES.PAID, {
+          paymentMethod: PAYMENT_METHODS.ZARINPAL,
+          payments: [FAILED, PAID, FAILED],
+        }).payment,
+      ).toEqual({ status: PAID, reference: 'ref-1' });
+    });
+
+    it('shows the latest attempt while none has settled', () => {
+      expect(
+        view(ORDER_STATUSES.PENDING_PAYMENT, {
+          paymentMethod: PAYMENT_METHODS.ZARINPAL,
+          payments: [FAILED, PENDING],
+        }).payment,
+      ).toEqual({ status: PENDING, reference: 'ref-1' });
+    });
+
+    it('shows none for an order with no payment row', () => {
+      expect(view(ORDER_STATUSES.FAILED, { payments: [] }).payment).toBe(
+        undefined,
+      );
+    });
   });
 });

@@ -76,7 +76,7 @@ describe.skipIf(!databaseReachable)('getOwnedOrder', () => {
     expect(await getOwnedOrder(crypto.randomUUID(), user.id)).toBeNull();
   });
 
-  it('projects payments to {method,status,paidAt} — never the gateway secrets', async () => {
+  it('projects payments to {method,status,paidAt,reference} — never the gateway secrets', async () => {
     const { user, order } = await seedOrder();
     // A Zarinpal payment row carrying every sensitive field the projection must
     // drop (as story 15's verify callback would set them).
@@ -101,8 +101,12 @@ describe.skipIf(!databaseReachable)('getOwnedOrder', () => {
     expect(Object.keys(zarinpal).sort()).toEqual([
       'method',
       'paidAt',
+      'reference',
       'status',
     ]);
+    // «شناسه پرداخت» for a verified Zarinpal payment is its ref id, which the
+    // payer's bank receipt prints anyway — never the authority.
+    expect(zarinpal.reference).toBe('987654321');
     // Belt and braces: none of the secrets appear anywhere in the serialized read.
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain('authority');

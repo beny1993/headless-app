@@ -2,11 +2,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Check, ShoppingBag } from 'lucide-react';
 import { AddToCartButton } from './add-to-cart-button';
+import { CampaignCountdown } from '@/features/storefront/campaign/campaign-countdown';
 import { cardPrice } from './card-price';
 import type { ProductCard as ProductCardRow } from '@/db/schema/catalog';
 import { productPath } from '@/lib/constant/paths';
 import { displayTitle } from '@/lib/catalog/variant';
-import { formatToman } from '@/lib/format';
+import { discountPercent } from '@/lib/campaign/campaign';
+import { formatPercent, formatToman } from '@/lib/format';
 import { imageSrc } from '@/lib/storage/image-url';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +33,7 @@ import { cn } from '@/lib/utils';
 export function ProductCard({
   product,
   eager = false,
+  saleCountdown,
 }: {
   product: ProductCardRow;
   /**
@@ -39,9 +42,14 @@ export function ProductCard({
    * not the card: only the caller knows where in the list this one sits.
    */
   eager?: boolean;
+  /**
+   * On `/sale`, the campaign's live countdown as a chip on the photo
+   * (Benyamin, 2026-11-23). Everywhere else, absent.
+   */
+  saleCountdown?: { endsAt: string; serverNow: number };
 }) {
-  // The **family's** stock, not this row's: a sold-out head must not grey out a
-  // card whose other size is on the shelf.
+  // The **family's** stock, not this row's: a sold-out head must not mark a
+  // card unavailable when its other size is on the shelf.
   const outOfStock = !product.familyInStock;
   const imageKey = product.images[0]?.objectKey;
   // A family sends the shopper to the page to choose — adding the head straight
@@ -52,6 +60,9 @@ export function ProductCard({
   // card must not land the shopper on a page they cannot buy from.
   const opens = productPath(product.familyOpenSlug);
   const { price, oldPrice } = cardPrice(product);
+  // Each product's own discount (Benyamin, 2026-11-21: they differ). Below
+  // the badge threshold the plain «تخفیف» still marks the struck price.
+  const percent = discountPercent(price, oldPrice);
 
   return (
     <article className="group bg-card relative overflow-hidden rounded-2xl transition-[transform,box-shadow] duration-300 group-data-[view=list]/results:flex group-data-[view=list]/results:items-stretch hover:-translate-y-1 hover:shadow-lg">
@@ -72,9 +83,10 @@ export function ProductCard({
             // after the lazy-load observer has seen it.
             loading={eager ? 'eager' : undefined}
             sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
-            className={`object-cover transition-transform duration-500 group-hover:scale-105 ${
-              outOfStock ? 'opacity-60 grayscale' : ''
-            }`}
+            // Full colour even when sold out (Benyamin, 2026-11-02): shoppers
+            // still want to see the goods. The badge and the missing add
+            // button say it cannot be bought, not a washed-out photo.
+            className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
         ) : (
           <div className="flex h-full items-center justify-center">
@@ -87,14 +99,24 @@ export function ProductCard({
         )}
 
         {outOfStock ? (
-          <span className="bg-muted text-muted-foreground absolute end-3 top-3 rounded-full px-2 py-0.5 text-xs font-medium">
+          <span className="bg-ink absolute end-3 top-3 rounded-full px-2 py-0.5 text-xs font-medium text-white">
             ناموجود
           </span>
         ) : oldPrice ? (
-          <span className="bg-accent-strong absolute end-3 top-3 rounded-full px-2 py-0.5 text-xs font-medium text-white">
-            تخفیف
+          <span className="bg-accent-strong nums absolute end-3 top-3 rounded-full px-2 py-0.5 text-xs font-medium text-white">
+            {percent !== null
+              ? `${formatPercent(percent / 100)} تخفیف`
+              : 'تخفیف'}
           </span>
         ) : null}
+
+        {saleCountdown && !outOfStock && (
+          <CampaignCountdown
+            {...saleCountdown}
+            variant="chip"
+            className="absolute start-3 bottom-3"
+          />
+        )}
       </div>
 
       <div className="p-4 group-data-[view=list]/results:flex group-data-[view=list]/results:min-w-0 group-data-[view=list]/results:flex-1 group-data-[view=list]/results:flex-col group-data-[view=list]/results:justify-center">

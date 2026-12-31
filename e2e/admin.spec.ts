@@ -13,6 +13,12 @@ import {
 } from '@/lib/constant/paths';
 import { formatNumber } from '@/lib/format';
 import { ORDER_STATUSES } from '@/lib/orders/order-status';
+import { orderStatusBadge } from '@/lib/orders/order-status-display';
+import {
+  POST_TRACKING_URL,
+  TRACKING_CODE_REQUIRED_MESSAGE,
+} from '@/lib/orders/tracking';
+
 import {
   ADMIN_STATE,
   CUSTOMER_STATE,
@@ -24,7 +30,11 @@ import {
   placeOrder,
   resultOrderId,
   test,
+  RECEIPT_IN_REVIEW_LABEL,
 } from './support';
+
+/** The code the admin types, as the shopper then reads it. */
+const TRACKING_CODE = '123456789012345678901234';
 
 /**
  * How far the page, and its `main`, reach past their own width: both 0 when
@@ -157,15 +167,52 @@ test.describe('an admin', () => {
       )
       .click();
 
-    // Accepted by its receipt: in fulfilment, where shipping is the next move
-    // — and delivery the only move after it. The receipt is on the page for
-    // the admin to check first, served through the admin's own route.
+    // Accepted by its receipt, but its transfer not yet confirmed: the
+    // receipt is on the page for the admin to check, served through the
+    // admin's own route, and shipping waits for «تأیید پرداخت».
     await expect(page).toHaveURL(
       (url) => url.pathname === adminOrderPath(orderId),
     );
+    // «#۹۵۸۷۳», the `#` on the number's left even after «سفارش» (Benyamin,
+    // 2026-10-31): an isolated left-to-right run, or the bidi rules put it
+    // on the right.
+    // Six random digits, never a count of the shop's orders (Benyamin,
+    // 2026-11-01): a serial read «#۲۱» on the shop's 21st order.
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).toContainText(/#[۰-۹]{6}(?![۰-۹])/);
+    const [hashX, digitX] = await heading.evaluate((h1) => {
+      const walker = document.createTreeWalker(h1, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const i = node.textContent?.indexOf('#') ?? -1;
+        if (i < 0) continue;
+        const at = (offset: number) => {
+          const range = document.createRange();
+          range.setStart(node, offset);
+          range.setEnd(node, offset + 1);
+          return range.getBoundingClientRect().left;
+        };
+        return [at(i), at(i + 1)];
+      }
+      throw new Error('no # in the heading');
+    });
+    expect(hashX).toBeLessThan(digitX);
     await expect(
-      page.getByText('در حال پردازش', { exact: true }),
+      page.getByText(RECEIPT_IN_REVIEW_LABEL, { exact: true }),
     ).toBeVisible();
+    // A card-to-card payment carries the shop's own «شناسه پرداخت», and none
+    // of Zarinpal's rows: no gateway minted anything for it.
+    const paymentCard = page
+      .getByRole('heading', { name: 'پرداخت', exact: true })
+      .locator('..');
+    const reference = (
+      await paymentCard
+        .getByText('شناسه پرداخت', { exact: true })
+        .locator('..')
+        .locator('[dir="ltr"]')
+        .textContent()
+    )?.trim();
+    expect(reference).toMatch(/^\d{10}$/);
+    await expect(paymentCard).not.toContainText('Authority');
     const receipt = page.locator(
       '[data-umami-event="admin-panel-order-receipt-open"]',
     );
@@ -175,20 +222,131 @@ test.describe('an admin', () => {
     const ship = page.locator(
       '[data-umami-event="admin-panel-order-transition-shipped"]',
     );
+    await expect(ship).toHaveCount(0);
+
+    // Until the admin confirms, the shopper never reads «پرداختی شما تأیید شد».
+    const confirmedLabel = orderStatusBadge(ORDER_STATUSES.PROCESSING).label;
+    await shopper.goto(accountOrderPath(orderId));
+    await expect(
+      shopper.getByText(RECEIPT_IN_REVIEW_LABEL, { exact: true }),
+    ).toBeVisible();
+    await expect(shopper.getByRole('main')).not.toContainText(confirmedLabel);
+
+    // «تأیید پرداخت»: the order reads confirmed, and shipping is offered.
+    await page
+      .locator('[data-umami-event="admin-panel-order-payment-confirm"]')
+      .click();
+    await expect(page.getByText(confirmedLabel, { exact: true })).toBeVisible();
+    await expect(
+      page.locator('[data-umami-event="admin-panel-order-payment-confirm"]'),
+    ).toHaveCount(0);
+    await shopper.reload();
+    await expect(
+      shopper.getByText(confirmedLabel, { exact: true }),
+    ).toBeVisible();
+    await expect(shopper.getByText('تأیید شد', { exact: true })).toBeVisible();
+
+    await expect(ship).toHaveText(
+      `تغییر به «${orderStatusBadge(ORDER_STATUSES.SHIPPED).label}»`,
+    );
+    // A post order asks for its tracking code before it ships: sent empty,
+    // it is refused and stays where it was.
     await ship.click();
+    const trackingField = page.locator(
+      '[data-umami-event="admin-panel-order-tracking-code"]',
+    );
+    const shipSubmit = page.locator(
+      '[data-umami-event="admin-panel-order-ship-submit"]',
+    );
+    await shipSubmit.click();
+    await expect(page.getByText(TRACKING_CODE_REQUIRED_MESSAGE)).toBeVisible();
+    await expect(trackingField).toBeFocused();
+    // Typed on a Persian keyboard, grouped as the slip prints it.
+    await trackingField.fill('۱۲۳۴ ۵۶۷۸ ۹۰۱۲ ۳۴۵۶ ۷۸۹۰ ۱۲۳۴');
+    await shipSubmit.click();
     await expect(
       page.locator(
         '[data-umami-event="admin-panel-order-transition-delivered"]',
       ),
     ).toBeVisible();
     await expect(ship).toBeHidden();
+    await expect(
+      page.getByText(orderStatusBadge(ORDER_STATUSES.SHIPPED).label, {
+        exact: true,
+      }),
+    ).toBeVisible();
+    // The code, folded to ASCII, on the admin's address card.
+    await expect(page.getByText(TRACKING_CODE, { exact: true })).toBeVisible();
 
     // Shipped, its receipt checked: the shopper reads the transfer as paid,
-    // beside the receipt it approved.
+    // beside the receipt it approved — with the post's tracking code, and the
+    // same «شناسه پرداخت» the admin reads.
     await shopper.goto(accountOrderPath(orderId));
+    await expect(
+      shopper.getByText(orderStatusBadge(ORDER_STATUSES.SHIPPED).label, {
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(shopper.getByText('تأیید شد', { exact: true })).toBeVisible();
     await expect(
       shopper.getByText('پرداخت شده', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      shopper.getByText(TRACKING_CODE, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      shopper.locator('[data-umami-event="account-order-tracking-open"]'),
+    ).toHaveAttribute('href', POST_TRACKING_URL);
+    await expect(
+      shopper.getByText('شناسه پرداخت', { exact: true }).locator('..'),
+    ).toContainText(reference!);
+  });
+
+  test('accepts by hand an order whose receipt came another way: confirmed at once, and a later cancel asks for the refund', async ({
+    page,
+    shopper,
+    isMobile,
+  }) => {
+    // One width: its checkout counts against the run's hourly order cap
+    // (e2e/README.md), and the flow has no layout of its own to check.
+    test.skip(isMobile, 'one width keeps the run under the order cap');
+    // The screenshot never reaches the site (its upload is cut); the shopper
+    // sent it by message instead, and the admin accepts the order by hand.
+    const receiptUpload = '**/api/orders/*/receipts';
+    await shopper.route(receiptUpload, (route) => route.abort());
+    await placeOrder(shopper, 'cod');
+    await shopper
+      .locator('[data-umami-event="checkout-receipt-view-order"]')
+      .click();
+    const orderId = await resultOrderId(shopper);
+    movedOn.push(orderId);
+    await shopper.unroute(receiptUpload);
+
+    const confirmedLabel = orderStatusBadge(ORDER_STATUSES.PROCESSING).label;
+    await page.goto(adminOrderPath(orderId));
+    await page
+      .locator('[data-umami-event="admin-panel-order-transition-processing"]')
+      .click();
+    // The hand accept is the admin's word for the transfer: confirmed at
+    // once, nothing left to confirm, shipping offered.
+    await expect(page.getByText(confirmedLabel, { exact: true })).toBeVisible();
+    await expect(
+      page.locator('[data-umami-event="admin-panel-order-payment-confirm"]'),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('[data-umami-event="admin-panel-order-transition-shipped"]'),
+    ).toBeVisible();
+    await shopper.goto(accountOrderPath(orderId));
+    await expect(
+      shopper.getByText(confirmedLabel, { exact: true }),
+    ).toBeVisible();
+
+    // Cancelled after that — out of stock, say — the money is owed back.
+    await cancelWithReason(page, 'کالا ناموجود شد');
+    await expect(
+      page.getByText(
+        'نیاز به بازپرداخت دستی: این سفارش بعد از دریافت پرداخت لغو شده است. وجه را به مشتری بازگردانید.',
+      ),
     ).toBeVisible();
   });
 

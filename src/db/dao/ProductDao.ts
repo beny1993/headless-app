@@ -65,6 +65,7 @@ import {
   type VariantChip,
   type ProductWithImages,
 } from '@/db/schema/catalog';
+import { campaignProducts } from '@/db/schema/campaigns';
 
 /** One product as the admin insights page reads it — see `insightRows`. */
 export type ProductInsightRow = {
@@ -83,7 +84,7 @@ export type ProductInsightRow = {
 
 /**
  * What a caller supplies; the database owns the id and both timestamps, and
- * this DAO owns `search_text` — it is derived from three fields below, so a
+ * this DAO owns `search_text` — it is derived from `SEARCHABLE_FIELDS`, so a
  * caller that could set it could hide a product from the search or plant one in
  * every result.
  *
@@ -162,6 +163,42 @@ export class StockConflictError extends Error {
     this.name = 'StockConflictError';
   }
 }
+
+/**
+ * A price edit on a product the sale campaign has priced. The campaign owns
+ * that price until it lets go (`src/logic/admin/campaign.ts`), because it puts
+ * back the price it snapshotted: an edit made in between would be overwritten
+ * without a word.
+ */
+export class ProductOnSaleError extends Error {
+  constructor() {
+    super(
+      'این محصول در کمپین حراج است؛ قیمتش را از صفحهٔ «کمپین» تغییر بده یا آن را از کمپین بردار.',
+    );
+    this.name = 'ProductOnSaleError';
+  }
+}
+
+/**
+ * A price edit made on a form whose price has moved since it was opened —
+ * most often a campaign that started or ended in between. The edit was made
+ * against a price that is no longer there, so it is refused, not applied.
+ */
+export class PriceConflictError extends Error {
+  constructor() {
+    super('قیمت محصول تغییر کرده است؛ صفحه را تازه‌سازی و دوباره تلاش کن.');
+    this.name = 'PriceConflictError';
+  }
+}
+
+/** The price pair the edit form opened with, sent back as `expectedPrice`. */
+export type ExpectedPrice = { price: number; oldPrice: number | null };
+
+/** The pricing columns a campaign write reads under its lock. */
+export type PricingRow = Pick<
+  Product,
+  'id' | 'title' | 'variantLabel' | 'price' | 'oldPrice' | 'isActive'
+>;
 
 type ProductFilters = {
   categorySlug?: string;
@@ -853,10 +890,18 @@ export class ProductDao {
     id: string,
     patch: Partial<ProductInput>,
     expectedStock?: number,
+    expectedPrice?: ExpectedPrice,
   ): Promise<ProductWithExtraCategories | null> {
     // Split first: drizzle's `.set()` must never see `extraCategoryIds`, which
     // is not a column of `products`.
-    const { extraCategoryIds, ...columns } = patch;
+    const { extraCategoryIds, ...patched } = patch;
+    // The form round-trips the price pair on every save. Sent back as it was
+    // opened, it is not an edit, so it is not written: a page opened during
+    // the sale and saved after «پایان کمپین» would otherwise put the sale
+    // price back with no campaign left to restore it.
+    const columns: typeof patched = unchangedPrice(patched, expectedPrice)
+      ? omitPrice(patched)
+      : patched;
     return db.transaction(async (tx) => {
       // Before the write, on the same connection: the row this patch points at
       // is read and refused here, not by a constraint that cannot see it.
@@ -873,6 +918,9 @@ export class ProductDao {
       // through the other.
       if (columns.isActive === false) {
         await ProductDao.assertNoActiveMembers(tx, id);
+      }
+      if ('price' in columns || 'oldPrice' in columns) {
+        await ProductDao.assertPriceEditable(tx, id, columns, expectedPrice);
       }
       // Clearing a head's own label would leave its chips with nothing written
       // on them — `products_variant_label_present` only covers members, and the
@@ -919,6 +967,88 @@ export class ProductDao {
       }
       return { ...row, extraCategoryIds: extras };
     });
+  }
+
+  /**
+   * Refuses a price change on a product a campaign has priced, under the
+   * product's own `FOR UPDATE` lock — the lock the campaign save takes too, so
+   * the check cannot go stale before the write. The admin form round-trips
+   * the price on every save, so an UNCHANGED price passes: only an edit is
+   * refused.
+   */
+  private static async assertPriceEditable(
+    tx: Tx,
+    id: string,
+    columns: Partial<Pick<ProductInput, 'price' | 'oldPrice'>>,
+    expectedPrice?: ExpectedPrice,
+  ): Promise<void> {
+    const [current] = await tx
+      .select({ price: products.price, oldPrice: products.oldPrice })
+      .from(products)
+      .where(eq(products.id, id))
+      .for('update');
+    if (!current) return;
+    // An edit made against a price that has moved since the form opened.
+    if (
+      expectedPrice &&
+      (expectedPrice.price !== current.price ||
+        expectedPrice.oldPrice !== current.oldPrice)
+    ) {
+      throw new PriceConflictError();
+    }
+    const changed =
+      (columns.price !== undefined && columns.price !== current.price) ||
+      ('oldPrice' in columns &&
+        (columns.oldPrice ?? null) !== current.oldPrice);
+    if (!changed) return;
+    const [onSale] = await tx
+      .select({ id: campaignProducts.id })
+      .from(campaignProducts)
+      .where(eq(campaignProducts.productId, id))
+      .limit(1);
+    if (onSale) throw new ProductOnSaleError();
+  }
+
+  /**
+   * Locks `ids` for a campaign price write and reads what the write needs.
+   * In id order, the order every multi-row product lock here takes, so two
+   * campaign saves — or a save and a family write — cannot deadlock.
+   */
+  static async lockForPricing(
+    tx: Tx,
+    ids: readonly string[],
+  ): Promise<PricingRow[]> {
+    if (ids.length === 0) return [];
+    return tx
+      .select({
+        id: products.id,
+        title: products.title,
+        variantLabel: products.variantLabel,
+        price: products.price,
+        oldPrice: products.oldPrice,
+        isActive: products.isActive,
+      })
+      .from(products)
+      .where(inArray(products.id, [...ids]))
+      .orderBy(asc(products.id))
+      .for('update');
+  }
+
+  /**
+   * Writes a product's price pair. Only the campaign calls this, holding the
+   * row from {@link lockForPricing}; `products_old_price_above_price` is the
+   * last word on the pair.
+   */
+  static async setPrice(
+    tx: Tx,
+    id: string,
+    price: number,
+    oldPrice: number | null,
+  ): Promise<void> {
+    await tx
+      .update(products)
+      .set({ price, oldPrice })
+      .where(eq(products.id, id));
   }
 
   /** Today's column logic, unchanged, inside the caller's transaction. */
@@ -1222,6 +1352,7 @@ export class ProductDao {
             brand: columns.brand ?? null,
             description: columns.description ?? null,
             benefit: columns.benefit ?? null,
+            alternateNames: columns.alternateNames ?? null,
             price: columns.price,
             oldPrice: columns.oldPrice ?? null,
             stock: columns.stock ?? 0,
@@ -1463,4 +1594,23 @@ export class ProductDao {
       extraCategoryIds: (extrasOf.get(row.id) ?? []).map((e) => e.categoryId),
     }));
   }
+}
+
+/** Does this patch send the price pair back exactly as the form opened it? */
+function unchangedPrice(
+  columns: Partial<Pick<ProductInput, 'price' | 'oldPrice'>>,
+  expected: ExpectedPrice | undefined,
+): boolean {
+  return (
+    expected !== undefined &&
+    columns.price === expected.price &&
+    (columns.oldPrice ?? null) === expected.oldPrice
+  );
+}
+
+function omitPrice<T extends Partial<Pick<ProductInput, 'price' | 'oldPrice'>>>(
+  columns: T,
+): Omit<T, 'price' | 'oldPrice'> {
+  const { price: _price, oldPrice: _oldPrice, ...rest } = columns;
+  return rest;
 }

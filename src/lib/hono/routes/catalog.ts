@@ -152,9 +152,10 @@ const ProductListQuerySchema = z.object({
   }),
   q: productListQueryShape.q.meta({
     description:
-      'Persian search term, matched against the product title, brand and ' +
-      'benefit with a trigram index. Sent as typed: Arabic ي/ك, Persian or ' +
-      'Arabic-Indic digits and ZWNJ are normalized server-side, so a term ' +
+      'Persian search term, matched against the product title, brand, ' +
+      'benefit and other names with a trigram index. Sent as typed: ' +
+      'Arabic ي/ك, Persian or Arabic-Indic digits and ZWNJ are normalized ' +
+      'server-side, so a term ' +
       `typed on an Arabic keyboard matches Persian titles. At most ${MAX_SEARCH_TERM_LENGTH} characters.`,
     example: 'ماگ سرامیکی',
   }),
@@ -208,6 +209,7 @@ const toProductResponse = (row: ProductWithImages): ProductResponse => ({
   sku: row.sku,
   brand: row.brand,
   benefit: row.benefit,
+  alternateNames: row.alternateNames,
   description: row.description,
   price: row.price,
   oldPrice: row.oldPrice,

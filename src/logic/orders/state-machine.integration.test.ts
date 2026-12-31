@@ -306,22 +306,29 @@ describe.skipIf(!databaseReachable)('transitionOrder', () => {
     return order;
   };
 
-  it('pays the card-to-card payment when the order ships, and leaves it paid at delivery', async () => {
-    // Shipping is the admin's word that the receipt checked out — the moment
-    // the receipt reads «تأیید شد» — so the transfer is paid from then on.
+  it('never pays an unconfirmed card-to-card transfer on shipping', async () => {
+    // «تأیید پرداخت» is the admin's word that the receipt checked out, and
+    // nothing else: a ship that skipped it must not book the money.
     const order = await cardToCardOrder(ORDER_STATUSES.PROCESSING);
 
     await move(order.id, ORDER_STATUSES.PROCESSING, ORDER_STATUSES.SHIPPED);
 
     const [shipped] = await PaymentDao.listByOrder(order.id);
-    expect(shipped.status).toBe(PAYMENT_STATUSES.PAID);
-    expect(shipped.paidAt).toBeInstanceOf(Date);
+    expect(shipped.status).toBe(PAYMENT_STATUSES.PENDING);
+    expect(shipped.paidAt).toBeNull();
+  });
 
+  it('leaves a confirmed card-to-card payment as it was through shipping and delivery', async () => {
+    const order = await cardToCardOrder(ORDER_STATUSES.PROCESSING);
+    await testDb.transaction((tx) => PaymentDao.markCodPaid(tx, order.id));
+    const [confirmed] = await PaymentDao.listByOrder(order.id);
+
+    await move(order.id, ORDER_STATUSES.PROCESSING, ORDER_STATUSES.SHIPPED);
     await move(order.id, ORDER_STATUSES.SHIPPED, ORDER_STATUSES.DELIVERED);
 
     const [delivered] = await PaymentDao.listByOrder(order.id);
     expect(delivered.status).toBe(PAYMENT_STATUSES.PAID);
-    expect(delivered.paidAt).toEqual(shipped.paidAt);
+    expect(delivered.paidAt).toEqual(confirmed.paidAt);
     expect(await statusOf(order.id)).toBe(ORDER_STATUSES.DELIVERED);
   });
 
@@ -373,10 +380,7 @@ describe.skipIf(!databaseReachable)('transitionOrder', () => {
     expect(payment.method).toBe(PAYMENT_METHODS.ZARINPAL);
   });
 
-  it.each([
-    [ORDER_STATUSES.PROCESSING, ORDER_STATUSES.SHIPPED],
-    [ORDER_STATUSES.SHIPPED, ORDER_STATUSES.DELIVERED],
-  ] as const)(
+  it.each([[ORDER_STATUSES.SHIPPED, ORDER_STATUSES.DELIVERED]] as const)(
     'rolls the whole %s → %s move back when the COD payment row is missing',
     async (from, to) => {
       // A card-to-card order with no COD payment row is corruption;

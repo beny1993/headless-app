@@ -1447,6 +1447,26 @@ describe.skipIf(!databaseReachable)('ProductDao', () => {
       expect(await storedSearchText(product.id)).toBe('غذای خشک');
     });
 
+    it('takes in the other names, and drops them once cleared', async () => {
+      const category = await makeCategory();
+      const product = await ProductDao.create(
+        makeProduct(category, {
+          title: 'مالت ریلکسی',
+          brand: null,
+          benefit: null,
+          alternateNames: 'بیوفلين، BioFeline',
+        }),
+      );
+
+      expect(await storedSearchText(product.id)).toBe(
+        'مالت ریلکسی بیوفلین، BioFeline',
+      );
+
+      await ProductDao.update(product.id, { alternateNames: null });
+
+      expect(await storedSearchText(product.id)).toBe('مالت ریلکسی');
+    });
+
     it('leaves the text alone when the patch touches nothing searchable', async () => {
       const category = await makeCategory();
       const product = await ProductDao.create(
@@ -1589,6 +1609,31 @@ describe.skipIf(!databaseReachable)('ProductDao', () => {
       expect((await searchIds(category.slug, 'غذای خشک')).sort()).toEqual(
         [dry.id, wet.id].sort(),
       );
+    });
+
+    it('finds a product by another spelling of its brand that its title never uses', async () => {
+      const { category } = await makeSearchCatalog();
+      // The same brand without the other names: what every product was before.
+      await ProductDao.create(
+        makeProduct(category, {
+          title: 'مالت مولتی بایوفلاین',
+          brand: 'بایوفلاین',
+          benefit: null,
+        }),
+      );
+      const relax = await ProductDao.create(
+        makeProduct(category, {
+          title: 'مالت ریلکسی بایوفلاین',
+          brand: 'بایوفلاین',
+          benefit: null,
+          alternateNames: 'بیوفلین، BioFeline Relax',
+        }),
+      );
+
+      expect(await searchIds(category.slug, 'بیوفلین')).toEqual([relax.id]);
+      expect(await searchIds(category.slug, 'biofeline relax')).toEqual([
+        relax.id,
+      ]);
     });
 
     it('returns nothing for Latin nonsense either', async () => {

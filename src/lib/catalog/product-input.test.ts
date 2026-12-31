@@ -8,6 +8,7 @@ import {
   productInputSchema,
   productUpdateInputSchema,
 } from './product-input';
+import { MAX_ALTERNATE_NAMES } from './alternate-names';
 import { MAX_SLUG_LENGTH } from './sku';
 import { VARIANT_LABEL_LIMIT, VARIANT_MESSAGES } from './variant';
 
@@ -25,7 +26,62 @@ const valid = {
   isActive: true,
 };
 
+/** What the edit form sends beside the body: the row as it opened. */
+const expected = {
+  expectedStock: 0,
+  expectedPrice: 2_450_000,
+  expectedOldPrice: 2_900_000,
+};
+
 describe('productInputSchema', () => {
+  describe('alternateNames', () => {
+    const parse = (alternateNames: unknown) =>
+      productInputSchema.safeParse({ ...valid, alternateNames });
+
+    it('is optional: missing, null and blank all store null', () => {
+      expect(productInputSchema.parse(valid).alternateNames).toBeNull();
+      expect(parse(null).data?.alternateNames).toBeNull();
+      expect(parse('   ').data?.alternateNames).toBeNull();
+      expect(parse(' ، , ').data?.alternateNames).toBeNull();
+    });
+
+    it('stores the names as one «، »-joined line, repeats dropped', () => {
+      expect(
+        parse(' بیوفلین ,BioFeline Relax،biofeline relax ').data
+          ?.alternateNames,
+      ).toBe('بیوفلین، BioFeline Relax');
+    });
+
+    it(`accepts ${MAX_ALTERNATE_NAMES} names and refuses one more`, () => {
+      const names = (count: number) =>
+        Array.from({ length: count }, (_, i) => `n${i}`).join('،');
+      expect(parse(names(MAX_ALTERNATE_NAMES)).success).toBe(true);
+      expect(
+        parse(names(MAX_ALTERNATE_NAMES + 1)).error?.issues[0],
+      ).toMatchObject({
+        path: ['alternateNames'],
+        message: PRODUCT_MESSAGES.alternateNamesMax,
+      });
+    });
+
+    it('measures the cap on the stored line, not only on what was typed', () => {
+      // Eight names typed with bare commas: 295 typed, 302 stored.
+      const distinct = Array.from({ length: MAX_ALTERNATE_NAMES }, (_, i) =>
+        String.fromCharCode(97 + i).repeat(36),
+      ).join(',');
+      expect(distinct.length).toBeLessThanOrEqual(
+        PRODUCT_TEXT_LIMITS.alternateNames,
+      );
+      expect(parse(distinct).error?.issues[0]?.message).toBe(
+        PRODUCT_MESSAGES.alternateNamesLength,
+      );
+    });
+
+    it('refuses a non-string', () => {
+      expect(parse(42).success).toBe(false);
+    });
+  });
+
   it('accepts a well-formed product', () => {
     const parsed = productInputSchema.parse(valid);
     expect(parsed.price).toBe(2_450_000);
@@ -216,13 +272,20 @@ describe('productInputSchema', () => {
     const RLM = String.fromCharCode(0x200f);
     const ALM = String.fromCharCode(0x061c);
 
-    const TEXT_FIELDS = ['title', 'brand', 'benefit', 'description'] as const;
+    const TEXT_FIELDS = [
+      'title',
+      'brand',
+      'benefit',
+      'alternateNames',
+      'description',
+    ] as const;
     type TextField = (typeof TEXT_FIELDS)[number];
 
     const LENGTH_MESSAGE: Record<TextField, string> = {
       title: PRODUCT_MESSAGES.titleLength,
       brand: PRODUCT_MESSAGES.brandLength,
       benefit: PRODUCT_MESSAGES.benefitLength,
+      alternateNames: PRODUCT_MESSAGES.alternateNamesLength,
       description: PRODUCT_MESSAGES.descriptionLength,
     };
 
@@ -292,7 +355,7 @@ describe('productInputSchema', () => {
       );
     });
 
-    it.each(['title', 'brand', 'benefit', 'description'] as const)(
+    it.each(TEXT_FIELDS)(
       'keeps a ZWNJ inside a Persian word in %s',
       (field) => {
         expect(parsedField(field, 'غذای اسباب‌بازی')).toBe('غذای اسباب‌بازی');
@@ -304,7 +367,7 @@ describe('productInputSchema', () => {
       expect(parsedField('description', multiline)).toBe(multiline);
     });
 
-    it.each(['title', 'brand', 'benefit'] as const)(
+    it.each(['title', 'brand', 'benefit', 'alternateNames'] as const)(
       'rejects a newline in the single-line field %s',
       (field) => {
         expect(messageFor(field, `abc${LF}def`)).toBe(
@@ -341,12 +404,40 @@ describe('stock storage bounds and concurrency input', () => {
     expect(productUpdateInputSchema.safeParse(valid).success).toBe(false);
     for (const expectedStock of [-1, 1.5, 2_147_483_648]) {
       expect(
-        productUpdateInputSchema.safeParse({ ...valid, expectedStock }).success,
+        productUpdateInputSchema.safeParse({
+          ...valid,
+          ...expected,
+          expectedStock,
+        }).success,
       ).toBe(false);
     }
     expect(
-      productUpdateInputSchema.safeParse({ ...valid, expectedStock: 0 })
-        .success,
+      productUpdateInputSchema.safeParse({ ...valid, ...expected }).success,
+    ).toBe(true);
+  });
+  it('requires the price pair the edit form opened with', () => {
+    const { expectedOldPrice: _old, ...noOld } = expected;
+    const { expectedPrice: _price, ...noPrice } = expected;
+    for (const body of [noOld, noPrice]) {
+      expect(
+        productUpdateInputSchema.safeParse({ ...valid, ...body }).success,
+      ).toBe(false);
+    }
+    for (const expectedPrice of [0, -1, 1.5]) {
+      expect(
+        productUpdateInputSchema.safeParse({
+          ...valid,
+          ...expected,
+          expectedPrice,
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      productUpdateInputSchema.safeParse({
+        ...valid,
+        ...expected,
+        expectedOldPrice: 120_000,
+      }).success,
     ).toBe(true);
   });
 });
@@ -362,7 +453,7 @@ describe('SKU is server-owned', () => {
     expect(
       productUpdateInputSchema.parse({
         ...valid,
-        expectedStock: 0,
+        ...expected,
         sku: 'CLIENT-CHOSEN',
       }),
     ).not.toHaveProperty('sku');

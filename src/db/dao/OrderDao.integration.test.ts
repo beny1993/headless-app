@@ -1,11 +1,14 @@
 // Needs a live database — see src/db/test-db.ts.
 import { afterEach, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { ORDER_STATUSES } from '@/lib/orders/order-status';
+import { ORDER_NO_MAX, ORDER_NO_MIN } from '@/lib/orders/order-number';
 import { databaseReachable, importWithDb } from '@/db/test-db';
 import { OrderFixtures } from '@/db/order-test-fixtures';
 
 const { OrderDao } = await importWithDb(() => import('@/db/dao/OrderDao'));
 const { ProductDao } = await importWithDb(() => import('@/db/dao/ProductDao'));
+const { db } = await importWithDb(() => import('@/db'));
 
 describe.skipIf(!databaseReachable)('OrderDao', () => {
   const fx = new OrderFixtures();
@@ -52,16 +55,49 @@ describe.skipIf(!databaseReachable)('OrderDao', () => {
     expect(reread?.items[0].sku).toBe(product.sku);
   });
 
-  it('gives each order a distinct, increasing human-readable order_no', async () => {
+  it('gives each order a random six-digit order_no, never a count', async () => {
     const { user, product } = await setup();
 
-    const first = await OrderDao.create(fx.buildOrder(user, [{ product }]));
+    const placed: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const order = await OrderDao.create(fx.buildOrder(user, [{ product }]));
+      fx.remember(order.id);
+      placed.push(order.orderNo);
+    }
+
+    for (const orderNo of placed) {
+      expect(Number.isInteger(orderNo)).toBe(true);
+      expect(orderNo).toBeGreaterThanOrEqual(ORDER_NO_MIN);
+      expect(orderNo).toBeLessThanOrEqual(ORDER_NO_MAX);
+    }
+    expect(new Set(placed).size).toBe(placed.length);
+    // A serial counts up by one per order; five random draws doing the same
+    // would be a one-in-10^23 coincidence.
+    const steps = placed.slice(1).map((n, i) => n - placed[i]);
+    expect(steps.every((step) => step === 1)).toBe(false);
+  });
+
+  it('draws again when the number it drew already belongs to an order', async () => {
+    const { user, product } = await setup();
+    // `setseed` replays the same `random()` draws on the next call in this
+    // connection, so the second order's first draw is the first order's number.
+    const SEED = 0.42;
+    const placeSeeded = () =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`select setseed(${SEED})`);
+        return OrderDao.create(fx.buildOrder(user, [{ product }]), tx);
+      });
+
+    const first = await placeSeeded();
     fx.remember(first.id);
-    const second = await OrderDao.create(fx.buildOrder(user, [{ product }]));
+    const second = await placeSeeded();
     fx.remember(second.id);
 
-    expect(typeof first.orderNo).toBe('number');
-    expect(second.orderNo).toBeGreaterThan(first.orderNo);
+    expect(second.orderNo).not.toBe(first.orderNo);
+    expect(second.orderNo).toBeGreaterThanOrEqual(ORDER_NO_MIN);
+    expect(second.orderNo).toBeLessThanOrEqual(ORDER_NO_MAX);
+    // The clash rolled back only its savepoint: the order and its items stand.
+    expect((await OrderDao.getById(second.id))?.items).toHaveLength(1);
   });
 
   it('reads an order back by its uuid, with its items', async () => {

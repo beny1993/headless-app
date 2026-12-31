@@ -27,9 +27,17 @@ import {
   discountToggleRoute,
 } from './routes/admin-discounts';
 import {
+  campaignEndHandler,
+  campaignEndRoute,
+  campaignSaveHandler,
+  campaignSaveRoute,
+} from './routes/admin-campaign';
+import {
   adminOrderDetailHandler,
   adminOrderDetailRoute,
   adminOrderTransitionHandler,
+  adminOrderConfirmPaymentRoute,
+  adminOrderConfirmPaymentHandler,
   adminOrderTransitionRoute,
 } from './routes/admin-orders';
 import {
@@ -253,6 +261,10 @@ admin.use('/admin/products/*', invalidateOnWrite(CACHE_TAGS.PRODUCTS));
 admin.use('/admin/categories/*', invalidateOnWrite(CACHE_TAGS.CATEGORIES));
 admin.use('/admin/content/*', invalidateOnWrite(CACHE_TAGS.SITE_CONTENT));
 admin.use('/admin/provinces/*', invalidateOnWrite(CACHE_TAGS.SHIPPING));
+// The campaign writes product prices, so it drops what products drop. Hono's
+// `/*` also matches the bare `/admin/campaign` the save is on (pinned by
+// `admin-campaign.integration.test.ts`), so one mount covers save and end.
+admin.use('/admin/campaign/*', invalidateOnWrite(CACHE_TAGS.PRODUCTS));
 const imageBodyLimit = bodyLimit({
   maxSize: MAX_UPLOAD_BYTES,
   onError: (c) => c.json(apiError(IMAGE_TOO_LARGE_MESSAGE), 413),
@@ -272,6 +284,8 @@ admin.openapi(productImagesOrderRoute, productImagesOrderHandler);
 // wildcard guard mounted above already covers these — no new mount needed.
 admin.openapi(adminOrderDetailRoute, adminOrderDetailHandler);
 admin.openapi(adminOrderTransitionRoute, adminOrderTransitionHandler);
+// «تأیید پرداخت»: a card-to-card order's transfer checked — same guard.
+admin.openapi(adminOrderConfirmPaymentRoute, adminOrderConfirmPaymentHandler);
 // A card-to-card receipt, for the admin checking it — the same bytes and
 // headers as the owner's route, behind the same `/admin/*` guard.
 admin.get('/admin/orders/:id/receipts/:receiptId', adminOrderReceiptHandler);
@@ -297,6 +311,10 @@ admin.openapi(categoryDeleteRoute, categoryDeleteHandler);
 // image path additionally carries the `bodyLimit` mounted earlier. No public
 // content GET — the storefront reads through the DAO in its server components.
 admin.openapi(contentUpdateRoute, contentUpdateHandler);
+// The sale campaign (`Story - Black Friday Campaign`): save it, end it. Same
+// `/admin/*` guard; the cache mounts are above.
+admin.openapi(campaignSaveRoute, campaignSaveHandler);
+admin.openapi(campaignEndRoute, campaignEndHandler);
 admin.post('/admin/content/images', contentImageUploadHandler);
 app.route('/', admin);
 

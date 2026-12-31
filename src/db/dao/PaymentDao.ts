@@ -158,17 +158,21 @@ export class PaymentDao {
   }
 
   /**
-   * Flips an order's card-to-card (`cod`) payment row to `paid` — the side
-   * effect of the transitions into `shipped` and `delivered`. Always run inside
-   * the transition's transaction.
+   * Flips an order's card-to-card (`cod`) payment row to `paid` — the admin's
+   * «تأیید پرداخت» (`confirmPayment`), a hand accept, and the settle on
+   * the transition into `delivered`. Always run inside the
+   * caller's transaction.
    *
    * The one row (the partial unique index allows no second) is flipped while
-   * `pending` and returned as it is once `paid`: shipping pays it, so delivery
-   * finds it paid — unless the order shipped while payments waited for
-   * delivery. No such row at all is data corruption, not a no-op: it throws,
-   * and the transition rolls back rather than pass silently.
+   * `pending` and returned as it is once `paid`; `flipped` says which, so a
+   * confirm tells the shopper once, for the flip it made. No such row at all
+   * is data corruption, not a no-op: it throws, and the caller rolls back
+   * rather than pass silently.
    */
-  static async markCodPaid(tx: Tx, orderId: string): Promise<Payment> {
+  static async markCodPaid(
+    tx: Tx,
+    orderId: string,
+  ): Promise<{ payment: Payment; flipped: boolean }> {
     const ofOrder = and(
       eq(payments.orderId, orderId),
       eq(payments.method, PAYMENT_METHODS.COD),
@@ -178,13 +182,13 @@ export class PaymentDao {
       .set({ status: PAYMENT_STATUSES.PAID, paidAt: new Date() })
       .where(and(ofOrder, eq(payments.status, PAYMENT_STATUSES.PENDING)))
       .returning();
-    if (flipped) return flipped;
+    if (flipped) return { payment: flipped, flipped: true };
 
     const [paid] = await tx
       .select()
       .from(payments)
       .where(and(ofOrder, eq(payments.status, PAYMENT_STATUSES.PAID)));
-    if (paid) return paid;
+    if (paid) return { payment: paid, flipped: false };
     throw new Error(
       `markCodPaid found no pending or paid COD payment for order ${orderId}`,
     );

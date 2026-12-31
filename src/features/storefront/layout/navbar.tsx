@@ -47,7 +47,48 @@ export function Navbar({
     <nav className="bg-background/95 fixed inset-x-0 top-0 z-50 shadow-sm backdrop-blur-md">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 items-center justify-between">
-          {/* Icons — the start side in RTL */}
+          {/* Wordmark — the start side (right) in RTL, where a Persian reader looks first */}
+          <Link
+            href={PATHS.HOME}
+            className="flex items-center gap-2"
+            data-umami-event="nav-logo-home"
+          >
+            <Image
+              src="/brand/mark.png"
+              width={44}
+              height={44}
+              alt={`لوگوی ${content.brand}`}
+              priority
+              className="size-11 shrink-0"
+            />
+            <span
+              aria-hidden="true"
+              className="text-foreground text-2xl font-bold tracking-tight"
+            >
+              {content.brand}
+            </span>
+            <span className="text-muted-foreground border-border ms-1 hidden border-s ps-2 text-xs sm:inline">
+              {content.tagline}
+            </span>
+          </Link>
+          {/* Links — desktop only; the mobile menu carries them below md.
+              Index key, not the href: the hrefs repeat in the footer and a label
+              is content, so the stable identity is the position. */}
+          <div className="hidden items-center gap-6 md:flex">
+            {links.map((link, index) => (
+              <ContentLink
+                key={index}
+                href={link.href}
+                external={link.external}
+                className="text-foreground hover:text-accent-strong text-sm font-medium transition-colors"
+                data-umami-event="nav-link-click"
+              >
+                {link.label}
+              </ContentLink>
+            ))}
+          </div>
+
+          {/* Icons — the end side (left) in RTL */}
           <div className="flex items-center gap-1">
             <Link
               href={PATHS.SHOP}
@@ -68,48 +109,6 @@ export function Navbar({
             <CartDrawer className={iconButton} />
             <MobileMenu links={links} />
           </div>
-
-          {/* Links — desktop only; the mobile menu carries them below md.
-              Index key, not the href: the hrefs repeat in the footer and a label
-              is content, so the stable identity is the position. */}
-          <div className="hidden items-center gap-6 md:flex">
-            {links.map((link, index) => (
-              <ContentLink
-                key={index}
-                href={link.href}
-                external={link.external}
-                className="text-foreground hover:text-accent-strong text-sm font-medium transition-colors"
-                data-umami-event="nav-link-click"
-              >
-                {link.label}
-              </ContentLink>
-            ))}
-          </div>
-
-          {/* Wordmark — the end side in RTL */}
-          <Link
-            href={PATHS.HOME}
-            className="flex items-center gap-2"
-            data-umami-event="nav-logo-home"
-          >
-            <Image
-              src="/brand/mark.png"
-              width={44}
-              height={44}
-              alt={`لوگوی ${content.brand}`}
-              priority
-              className="size-11 shrink-0"
-            />
-            <span
-              aria-hidden="true"
-              className="text-foreground text-2xl font-black tracking-tight"
-            >
-              {content.brand}
-            </span>
-            <span className="text-muted-foreground border-border ms-1 hidden border-s ps-2 text-xs sm:inline">
-              {content.tagline}
-            </span>
-          </Link>
         </div>
       </div>
     </nav>

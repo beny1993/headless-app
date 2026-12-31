@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageParamSchema, pageWindow } from './pagination';
+import { pageOf, pageParamSchema, pageWindow } from './pagination';
 
 describe('pageWindow', () => {
   it('is empty when nothing matched', () => {
@@ -64,5 +64,48 @@ describe('pageParamSchema', () => {
     ]) {
       expect(pageParamSchema.parse(raw), JSON.stringify(raw)).toBe(1);
     }
+  });
+});
+
+describe('pageOf', () => {
+  const list = Array.from({ length: 50 }, (_, index) => index + 1);
+
+  it('slices the asked page, in order', () => {
+    expect(pageOf(list, 1, 24)).toEqual({
+      page: 1,
+      totalPages: 3,
+      items: list.slice(0, 24),
+    });
+    expect(pageOf(list, 2, 24).items).toEqual(list.slice(24, 48));
+  });
+
+  it('gives the last page what is left', () => {
+    expect(pageOf(list, 3, 24)).toEqual({
+      page: 3,
+      totalPages: 3,
+      items: [49, 50],
+    });
+  });
+
+  it('reads a page past the end as the last one', () => {
+    expect(pageOf(list, 99, 24)).toEqual(pageOf(list, 3, 24));
+  });
+
+  it('reads a page below one as the first', () => {
+    expect(pageOf(list, 0, 24)).toEqual(pageOf(list, 1, 24));
+    expect(pageOf(list, -5, 24)).toEqual(pageOf(list, 1, 24));
+  });
+
+  it('is one page exactly at the size, two just past it', () => {
+    expect(pageOf(list.slice(0, 24), 1, 24).totalPages).toBe(1);
+    expect(pageOf(list.slice(0, 25), 2, 24)).toEqual({
+      page: 2,
+      totalPages: 2,
+      items: [25],
+    });
+  });
+
+  it('is one empty page for an empty list', () => {
+    expect(pageOf([], 4, 24)).toEqual({ page: 1, totalPages: 1, items: [] });
   });
 });

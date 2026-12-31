@@ -106,6 +106,14 @@ async function deleteCategory(page: Page, slug: string) {
  */
 async function removeIfPresent(page: Page, slug: string) {
   await page.goto(PROTECTED_PATHS.CATEGORIES);
+  // `count()` does not wait, so it has to run on the list, not on whatever
+  // the page shows before it: read early, it found no row, skipped the
+  // delete and left the category in the shared database (the parent's 409
+  // then failed the next delete, and leaked photo tiles crowded the home
+  // strip). The seeded categories mean the list always has an edit button.
+  await expect(
+    page.locator('[data-umami-event="admin-panel-categories-edit"]').first(),
+  ).toBeVisible();
   if ((await rowFor(page, slug).count()) === 0) return;
   await deleteCategory(page, slug);
 }

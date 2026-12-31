@@ -23,6 +23,8 @@ import {
   ProductDao,
   ProductVariantError,
   type VariantRuleReason,
+  PriceConflictError,
+  ProductOnSaleError,
   StockConflictError,
   type ProductWithExtraCategories,
 } from '@/db/dao/ProductDao';
@@ -93,6 +95,7 @@ const toAdminProduct = (
   brand: p.brand,
   description: p.description,
   benefit: p.benefit,
+  alternateNames: p.alternateNames,
   price: p.price,
   oldPrice: p.oldPrice,
   stock: p.stock,
@@ -268,7 +271,9 @@ export const productUpdateRoute = createRoute({
     401: errorResponse('No session'),
     403: errorResponse('Signed in, but not an admin'),
     404: errorResponse('No such product'),
-    409: errorResponse('Stock changed since the form was opened'),
+    409: errorResponse(
+      'Stock or price changed since the form was opened, or a price edit on a product the sale campaign has priced',
+    ),
   },
 });
 
@@ -277,14 +282,22 @@ export const productUpdateHandler: RouteHandler<
   Env & AuthedEnv
 > = async (c) => {
   const { id } = c.req.valid('param');
-  const { expectedStock, ...body } = c.req.valid('json');
+  const { expectedStock, expectedPrice, expectedOldPrice, ...body } =
+    c.req.valid('json');
   try {
-    const updated = await ProductDao.update(id, body, expectedStock);
+    const updated = await ProductDao.update(id, body, expectedStock, {
+      price: expectedPrice,
+      oldPrice: expectedOldPrice,
+    });
     if (!updated) return c.json(apiError(PRODUCT_NOT_FOUND_MESSAGE), 404);
     return c.json(apiSuccess(toAdminProduct(updated)), 200);
   } catch (error) {
     if (error instanceof StockConflictError)
       return c.json(apiError(error.message, [`stock: ${error.message}`]), 409);
+    if (error instanceof PriceConflictError)
+      return c.json(apiError(error.message, [`price: ${error.message}`]), 409);
+    if (error instanceof ProductOnSaleError)
+      return c.json(apiError(error.message, [`price: ${error.message}`]), 409);
     const errors = productWriteErrors(error, body.variantOf);
     if (errors)
       return c.json(apiError(PRODUCT_SAVE_FAILED_MESSAGE, errors), 400);

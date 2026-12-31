@@ -13,6 +13,7 @@ import {
   type OrderStatus,
   type PaymentMethod,
 } from '@/lib/orders/order-status';
+import type { OrderStage } from '@/lib/orders/order-stage';
 import {
   formatHint,
   IMAGE_TYPE_ERROR,
@@ -23,7 +24,7 @@ import {
 
 /**
  * How long a card-to-card order waits for its receipt before the sweep cancels
- * it (`src/logic/orders/expire-receipt-orders.ts`) — the window `/checkout`
+ * it (`src/logic/orders/lifecycle.ts`) — the window `/checkout`
  * resumes it in, and the deadline its waiting page states. Benyamin's call
  * (2026-10-06): half an hour, so a last unit an abandoned order holds is
  * buyable again soon.
@@ -86,12 +87,21 @@ export const acceptsReceipts = (order: ReceiptOrder): boolean =>
   (order.status === ORDER_STATUSES.AWAITING_RECEIPT ||
     order.status === ORDER_STATUSES.PROCESSING);
 
-/** The one pill over an order's receipts: what became of them. */
-export const receiptsLabel = (status: OrderStatus): string =>
-  status === ORDER_STATUSES.CANCELLED
-    ? 'رد شده'
-    : status === ORDER_STATUSES.SHIPPED || status === ORDER_STATUSES.DELIVERED
-      ? 'تأیید شد'
+/**
+ * The one pill over an order's receipts: what became of them. «تأیید شد» once
+ * the admin confirmed the transfer (the stage's `isPaid`: its payment flipped
+ * `paid`), or once it shipped — an order shipped before the confirm step
+ * existed. A confirmed transfer stays «تأیید شد» on an order cancelled
+ * afterwards: the receipt was good, and the money is owed back (the admin's
+ * refund banner). Cancelled unconfirmed, it was «رد شده».
+ */
+export const receiptsLabel = ({ status, isPaid }: OrderStage): string =>
+  isPaid ||
+  status === ORDER_STATUSES.SHIPPED ||
+  status === ORDER_STATUSES.DELIVERED
+    ? 'تأیید شد'
+    : status === ORDER_STATUSES.CANCELLED
+      ? 'رد شده'
       : 'دریافت شد؛ در حال بررسی';
 
 /**

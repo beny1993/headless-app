@@ -1,5 +1,5 @@
 {
-  "id": "937a64d6-0972-4429-a40f-e92693936f69",
+  "id": "665f6ff6-1100-4a43-b0b6-a61e5fa08b5f",
   "prevId": "d523158b-820d-41a0-ad36-fc80255157aa",
   "version": "7",
   "dialect": "postgresql",
@@ -120,6 +120,127 @@
             "id"
           ],
           "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pets": {
+      "name": "pets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "pet_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "gender": {
+          "name": "gender",
+          "type": "pet_gender",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "neutered": {
+          "name": "neutered",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "breed": {
+          "name": "breed",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "age": {
+          "name": "age",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "weight": {
+          "name": "weight",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "photo_url": {
+          "name": "photo_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pets_user_id_idx": {
+          "name": "pets_user_id_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pets_user_id_user_id_fk": {
+          "name": "pets_user_id_user_id_fk",
+          "tableFrom": "pets",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -917,6 +1038,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "pet_type": {
+          "name": "pet_type",
+          "type": "pet_type[]",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
         "variant_of": {
           "name": "variant_of",
           "type": "uuid",
@@ -1064,6 +1192,10 @@
         "products_old_price_above_price": {
           "name": "products_old_price_above_price",
           "value": "\"products\".\"old_price\" is null or \"products\".\"old_price\" > \"products\".\"price\""
+        },
+        "products_pet_type_not_empty": {
+          "name": "products_pet_type_not_empty",
+          "value": "cardinality(\"products\".\"pet_type\") >= 1"
         },
         "products_variant_not_self": {
           "name": "products_variant_not_self",
@@ -1438,6 +1570,12 @@
         },
         "customer_note": {
           "name": "customer_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tracking_code": {
+          "name": "tracking_code",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2002,6 +2140,22 @@
     }
   },
   "enums": {
+    "public.pet_gender": {
+      "name": "pet_gender",
+      "schema": "public",
+      "values": [
+        "male",
+        "female"
+      ]
+    },
+    "public.pet_type": {
+      "name": "pet_type",
+      "schema": "public",
+      "values": [
+        "cat",
+        "dog"
+      ]
+    },
     "public.discount_type": {
       "name": "discount_type",
       "schema": "public",

@@ -111,11 +111,14 @@ describe('orders schema', () => {
 
   it('gives the order a unique human-readable order_no distinct from its uuid id', () => {
     expect(orders.orderNo.isUnique).toBe(true);
-    // The public identifier is the serial, not the uuid; the uuid is the pk.
+    // The public identifier is the order number, not the uuid; the uuid is the pk.
     expect(orders.id.primary).toBe(true);
     expect(`${orders.orderNo.name}: ${orders.orderNo.getSQLType()}`).toBe(
-      'order_no: bigserial',
+      'order_no: bigint',
     );
+    // Drawn by the database, never a serial: a count would tell any shopper
+    // how many orders the shop has taken.
+    expect(orders.orderNo.hasDefault).toBe(true);
   });
 
   it('keeps the applied discount code as a snapshot, never an FK', () => {

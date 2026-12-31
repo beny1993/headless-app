@@ -4,7 +4,7 @@ import { toLocalIranPhone } from '@/lib/auth/phone';
 import { toPersianDigits } from '@/lib/format';
 import { Pill } from '@/features/admin-panel/shared/pill';
 
-/** Shown for a blank name: phone sign-ups start with `''`. */
+/** Shown for a blank name: a phone sign-up has `''` until its first order names it. */
 export const NO_NAME = 'بدون نام';
 
 /** The stored name, or null when it is blank. */

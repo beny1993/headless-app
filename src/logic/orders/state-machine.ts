@@ -55,32 +55,38 @@ export class InvalidTransitionError extends Error {
  *   · into `cancelled` — store `cancellationReason`, in the CAS itself. A reason
  *     passed with any other move is ignored: the column says why an order was
  *     cancelled, and nothing else.
- *   · into `shipped` for a card-to-card (`cod`) order — flip its payment to
- *     `paid`: shipping is the admin's word that the receipt checked out, the
- *     moment the receipt reads «تأیید شد». Into `delivered` the same call
- *     settles an order shipped while the payment still waited for delivery,
- *     and leaves a paid one as it is.
+ *   · into `shipped` — store `trackingCode`, in the CAS itself, by the same
+ *     rule: passed with any other move, it is ignored.
+ *   · into `delivered` for a card-to-card (`cod`) order — settle its payment
+ *     as `paid` if it is still pending (an order shipped before the confirm
+ *     step), and leave a paid one as it is. Into `shipped` nothing: the
+ *     admin's word that the receipt checked out is «تأیید پرداخت»
+ *     (`confirmPayment`) alone, so a caller that ships an unconfirmed
+ *     transfer leaves it unpaid rather than paying it silently.
  *
- * `awaiting_receipt → processing` (a card-to-card order accepted) has none.
+ * `awaiting_receipt → processing` has none here: a receipt upload accepts the
+ * order without confirming its payment, and an admin's hand accept confirms
+ * it in the lifecycle's `acceptByHand`, around this call.
  */
 export const transitionOrder = async (
   tx: Tx,
   orderId: string,
   from: OrderStatus,
   to: OrderStatus,
-  { cancellationReason }: { cancellationReason?: string } = {},
+  {
+    cancellationReason,
+    trackingCode,
+  }: { cancellationReason?: string; trackingCode?: string } = {},
 ): Promise<Order> => {
   if (!canTransition(from, to)) {
     throw new InvalidTransitionError(orderId, from, to);
   }
 
-  const updated = await OrderDao.casStatus(
-    tx,
-    orderId,
-    from,
-    to,
-    to === ORDER_STATUSES.CANCELLED ? cancellationReason : undefined,
-  );
+  const updated = await OrderDao.casStatus(tx, orderId, from, to, {
+    cancellationReason:
+      to === ORDER_STATUSES.CANCELLED ? cancellationReason : undefined,
+    trackingCode: to === ORDER_STATUSES.SHIPPED ? trackingCode : undefined,
+  });
   if (!updated) {
     throw new InvalidTransitionError(orderId, from, to);
   }
@@ -100,8 +106,10 @@ export const transitionOrder = async (
     }
   }
 
+  // Only delivery settles: shipping never pays an unchecked transfer — that is
+  // «تأیید پرداخت»'s alone, which the lifecycle's `ship` makes shipping wait for.
   if (
-    (to === ORDER_STATUSES.SHIPPED || to === ORDER_STATUSES.DELIVERED) &&
+    to === ORDER_STATUSES.DELIVERED &&
     updated.paymentMethod === PAYMENT_METHODS.COD
   ) {
     await PaymentDao.markCodPaid(tx, orderId);
