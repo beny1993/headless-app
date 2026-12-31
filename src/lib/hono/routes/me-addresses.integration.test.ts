@@ -95,6 +95,21 @@ describe.skipIf(!databaseReachable)('/api/me/addresses', () => {
       expect(payload.data).not.toHaveProperty('userId');
     });
 
+    it('saves an address with no postal code as null, and answers it so', async () => {
+      const user = await fx.user();
+      const province = await fx.province();
+      asUser(user.id);
+      const { postalCode: _omitted, ...withoutCode } = body(province.id);
+
+      for (const b of [withoutCode, body(province.id, { postalCode: '' })]) {
+        const res = await post(b);
+        expect(res.status).toBe(200);
+        const payload = (await res.json()) as ApiResponse<AddressResponse>;
+        if (payload.status !== 'success') throw new Error(payload.message);
+        expect(payload.data.postalCode).toBeNull();
+      }
+    });
+
     it('400s a malformed body (missing province)', async () => {
       const user = await fx.user();
       asUser(user.id);

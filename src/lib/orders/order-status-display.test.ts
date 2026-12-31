@@ -8,6 +8,7 @@ import {
   PAYMENT_STATUS_VALUES,
   PAYMENT_STATUSES,
 } from '@/lib/orders/order-status';
+import { DELIVERY_METHODS } from '@/lib/orders/delivery-method';
 import {
   orderStatusBadge,
   paymentStatusBadge,
@@ -27,6 +28,13 @@ describe('orderStatusBadge', () => {
       'در انتظار پرداخت',
     );
     expect(orderStatusBadge(ORDER_STATUSES.DELIVERED).label).toBe('تحویل شده');
+    // Benyamin's wording (2026-10-31) for the two stages a shopper waits on.
+    expect(orderStatusBadge(ORDER_STATUSES.PROCESSING).label).toBe(
+      'پرداختی شما تأیید شد',
+    );
+    expect(orderStatusBadge(ORDER_STATUSES.SHIPPED).label).toBe(
+      'تحویل پست داده شد',
+    );
     expect(orderStatusBadge(ORDER_STATUSES.CANCELLED).label).toBe('لغو شده');
     expect(orderStatusBadge(ORDER_STATUSES.AWAITING_RECEIPT).label).toBe(
       'در انتظار رسید واریز',
@@ -50,6 +58,41 @@ describe('orderStatusBadge', () => {
   it('gives every status a label of its own', () => {
     const labels = ORDER_STATUS_VALUES.map((s) => orderStatusBadge(s).label);
     expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+describe('orderStatusBadge with the delivery method', () => {
+  it('says a shipped courier order went with the courier, never the post', () => {
+    const label = orderStatusBadge(
+      ORDER_STATUSES.SHIPPED,
+      DELIVERY_METHODS.COURIER,
+    ).label;
+    expect(label).toBe('تحویل پیک داده شد');
+    expect(label).not.toContain('پست');
+  });
+
+  it('keeps the post wording for a shipped post order, and with no method', () => {
+    expect(
+      orderStatusBadge(ORDER_STATUSES.SHIPPED, DELIVERY_METHODS.POST).label,
+    ).toBe('تحویل پست داده شد');
+    expect(orderStatusBadge(ORDER_STATUSES.SHIPPED).label).toBe(
+      'تحویل پست داده شد',
+    );
+  });
+
+  it('keeps the shipped badge colour for a courier order', () => {
+    expect(
+      orderStatusBadge(ORDER_STATUSES.SHIPPED, DELIVERY_METHODS.COURIER).badge,
+    ).toBe(orderStatusBadge(ORDER_STATUSES.SHIPPED).badge);
+  });
+
+  it('changes no other status for a courier order', () => {
+    for (const status of ORDER_STATUS_VALUES) {
+      if (status === ORDER_STATUSES.SHIPPED) continue;
+      expect(orderStatusBadge(status, DELIVERY_METHODS.COURIER)).toEqual(
+        orderStatusBadge(status),
+      );
+    }
   });
 });
 

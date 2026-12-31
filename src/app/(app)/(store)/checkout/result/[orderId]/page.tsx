@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { OrderNumber } from '@/components/order-number';
 import Link from 'next/link';
 import { Check, Clock, XCircle } from 'lucide-react';
 import { loadOwnedOrder } from '@/features/checkout/load-owned-order';
@@ -9,24 +10,16 @@ import {
 import { ReceiptBox } from '@/features/checkout/receipt-box';
 import { RetryPaymentButton } from '@/features/checkout/retry-payment-button';
 import { SupportLine } from '@/features/checkout/support-line';
-import { resultCopy, resultView } from '@/lib/checkout/result-view';
+import { shopperOrderView } from '@/lib/checkout/result-view';
 import {
   PATHS,
   checkoutResultPath,
   checkoutResumePath,
   shopPath,
 } from '@/lib/constant/paths';
-import {
-  formatJalali,
-  formatJalaliDateTime,
-  toPersianDigits,
-} from '@/lib/format';
+import { formatJalali } from '@/lib/format';
 import { DELIVERY_METHOD_LABELS } from '@/lib/orders/delivery-method';
-import {
-  ORDER_STATUSES,
-  PAYMENT_METHOD_LABELS,
-} from '@/lib/orders/order-status';
-import { orderStatusBadge } from '@/lib/orders/order-status-display';
+import { PAYMENT_METHOD_LABELS } from '@/lib/orders/order-status';
 import {
   CUSTOMER_NOTE_LABEL,
   CustomerNoteText,
@@ -54,27 +47,15 @@ export default async function Page({
     checkoutResultPath,
   );
 
-  const view = resultView(order.status);
-  const { title, sub } = resultCopy(order, order.receipts.length);
-  const status = orderStatusBadge(order.status);
-  // The receipt the checkout uploaded, once it is in. Nothing to upload or
-  // pay with here: the checkout's screenshot is the one way a receipt arrives.
-  const box = order.receipts.length > 0 && (
-    <ReceiptBox
-      orderId={order.id}
-      orderStatus={order.status}
-      receipts={order.receipts.map((receipt) => ({
-        id: receipt.id,
-        uploadedAt: formatJalaliDateTime(receipt.createdAt),
-      }))}
-      eventPrefix="checkout-result"
-    />
-  );
+  // Every rule about what the shopper sees is the view's; this page lays it out.
+  const view = shopperOrderView(order);
+  const { badge } = view;
+  const { kind, title, sub } = view.copy;
   const details = (
     <div className="border-border mb-7 overflow-hidden rounded-2xl border text-start">
       <div className="bg-secondary/50 flex items-center justify-between gap-3 p-4 text-sm">
         <span className="nums font-bold">
-          #{toPersianDigits(order.orderNo)}
+          <OrderNumber orderNo={order.orderNo} />
         </span>
         <span className="text-muted-foreground">شماره سفارش</span>
       </div>
@@ -92,9 +73,9 @@ export default async function Page({
       </div>
       <div className="border-border flex items-center justify-between gap-3 border-t px-4 py-3 text-sm">
         <span
-          className={`rounded-full px-2.5 py-1 text-xs font-medium ${status.badge}`}
+          className={`rounded-full px-2.5 py-1 text-xs font-medium ${badge.badge}`}
         >
-          {status.label}
+          {badge.label}
         </span>
         <span className="text-muted-foreground">وضعیت سفارش</span>
       </div>
@@ -132,7 +113,7 @@ export default async function Page({
       icon: <XCircle size={36} className="text-destructive" aria-hidden />,
       ring: 'bg-destructive-soft',
     },
-  }[view.kind];
+  }[kind];
 
   return (
     <main className="bg-secondary/20 min-h-screen pt-20">
@@ -151,12 +132,20 @@ export default async function Page({
           </p>
 
           {details}
-          {box}
+          {/* The receipt the checkout uploaded, once it is in. Nothing to
+              upload or pay with here: the checkout's screenshot is the one
+              way a receipt arrives. */}
+          <ReceiptBox
+            orderId={order.id}
+            stage={view.stage}
+            receipts={view.receipts}
+            eventPrefix="checkout-result"
+          />
 
           <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
-            {view.showRetry && <RetryPaymentButton orderId={order.id} />}
+            {view.retry && <RetryPaymentButton orderId={order.id} />}
             {/* Back to the one place a receipt is sent: the checkout's retry. */}
-            {order.status === ORDER_STATUSES.AWAITING_RECEIPT && (
+            {view.sendReceipt && (
               <Link
                 href={checkoutResumePath(order.id)}
                 className="bg-brand hover:bg-brand-hover text-brand-foreground rounded-xl px-6 py-3 font-bold transition-colors"
@@ -182,7 +171,7 @@ export default async function Page({
           </div>
         </div>
 
-        {view.kind !== 'success' && <SupportLine className="text-center" />}
+        {view.support && <SupportLine className="text-center" />}
       </div>
     </main>
   );

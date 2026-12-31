@@ -2,7 +2,8 @@
 // free of hooks, so it renders here as it is, with nothing mocked.
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ORDER_STATUSES } from '@/lib/orders/order-status';
+import { DELIVERY_METHODS } from '@/lib/orders/delivery-method';
+import { ORDER_STATUSES, PAYMENT_METHODS } from '@/lib/orders/order-status';
 import { OrderReceipts } from './order-receipts';
 
 afterEach(cleanup);
@@ -10,6 +11,12 @@ afterEach(cleanup);
 const ORDER_ID = '11111111-1111-1111-1111-111111111111';
 // Constructed, never typed: the project's control-character rule.
 const NEW_TAB = `(در برگه${String.fromCharCode(0x200c)}ی تازه)`;
+const STAGE = {
+  status: ORDER_STATUSES.PROCESSING,
+  paymentMethod: PAYMENT_METHODS.COD,
+  deliveryMethod: DELIVERY_METHODS.POST,
+  isPaid: false,
+};
 const receipt = (n: number, createdAt: Date) => ({
   id: `2222222${n}-2222-2222-2222-222222222222`,
   contentType: 'image/jpeg',
@@ -22,7 +29,7 @@ describe('OrderReceipts', () => {
     render(
       <OrderReceipts
         orderId={ORDER_ID}
-        status={ORDER_STATUSES.PROCESSING}
+        stage={STAGE}
         receipts={[
           receipt(1, new Date(Date.UTC(2026, 9, 1, 5, 0))),
           receipt(2, new Date(Date.UTC(2026, 9, 1, 15, 0))),
@@ -38,7 +45,7 @@ describe('OrderReceipts', () => {
     render(
       <OrderReceipts
         orderId={ORDER_ID}
-        status={ORDER_STATUSES.PROCESSING}
+        stage={STAGE}
         receipts={[1, 2].map((n) => receipt(n, new Date(0)))}
       />,
     );

@@ -7,8 +7,8 @@ import { useModalDialog } from '@/hooks/use-modal-dialog';
 import { PATHS } from '@/lib/constant/paths';
 
 /**
- * Mobile navigation panel, opening from the start edge (the right, in RTL) the
- * way the prototype's Sheet does.
+ * Mobile navigation panel, opening from the end edge (the left, in RTL), the
+ * side its hamburger sits on in the navbar.
  *
  * Built on a native modal `<dialog>` rather than a Radix/shadcn Sheet: the
  * platform already gives the focus trap, Escape-to-close, background inertness
@@ -44,10 +44,12 @@ export function MobileMenu({
       <dialog
         // The panel below is `h-full`, which the hook's backdrop click needs.
         {...dialogProps}
-        // Undo the UA's centered-box defaults and pin the panel to the start
-        // edge, full height. Logical `start-0` keeps it correct in both
-        // directions; `backdrop:` styles the ::backdrop pseudo-element.
-        className="bg-background fixed inset-y-0 start-0 m-0 h-full max-h-none w-72 max-w-none border-0 p-0 shadow-lg backdrop:bg-black/50"
+        // Undo the UA's centered-box defaults and pin the panel to the end
+        // edge (beside its button), full height. `start-auto` undoes the UA's
+        // `inset-inline-start: 0`, which would otherwise win over `end-0` and keep
+        // it on the right. Logical properties keep it correct in both directions;
+        // `backdrop:` styles the ::backdrop pseudo-element.
+        className="bg-background fixed inset-y-0 start-auto end-0 m-0 h-full max-h-none w-72 max-w-none border-0 p-0 shadow-lg backdrop:bg-black/50"
         aria-label="منوی اصلی"
       >
         <div className="flex h-full flex-col">

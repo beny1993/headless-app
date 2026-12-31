@@ -1,5 +1,6 @@
 // The admin users area: the list with its customer counts, a search by the
-// number a customer typed, their account page, and the walk from it to one of
+// number a customer typed, the name their first order gave a nameless phone
+// sign-up, their account page, and the walk from it to one of
 // their orders and back. Reads only, apart from the one order the customer
 // places for the walk — cancelled again afterwards — so it runs at both
 // widths.
@@ -17,6 +18,7 @@ import {
   customerPhone,
   expect,
   placeOrder,
+  RECIPIENT_NAME,
   resultOrderId,
   test,
 } from './support';
@@ -104,12 +106,18 @@ test.describe('an admin', () => {
       );
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText(shownPhone);
+      // Signed up with a phone alone, so the order's recipient named it.
+      await expect(rows).toContainText(RECIPIENT_NAME);
+      await expect(rows).not.toContainText('بدون نام');
 
       await rows.locator('[data-umami-event="admin-panel-users-view"]').click();
       const profile = page
         .getByRole('heading', { level: 2, name: 'مشخصات' })
         .locator('..');
       await expect(profile).toContainText(shownPhone);
+      await expect(
+        page.getByRole('heading', { level: 1, name: RECIPIENT_NAME }),
+      ).toBeVisible();
       await expect(navEntry).toHaveAttribute('aria-current', 'page');
       const userPath = new URL(page.url()).pathname;
 

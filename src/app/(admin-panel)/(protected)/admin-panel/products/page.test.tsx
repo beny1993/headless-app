@@ -57,6 +57,7 @@ const product = (
   brand: null,
   description: null,
   benefit: null,
+  alternateNames: null,
   price: 100_000,
   oldPrice: null,
   stock: 5,

@@ -1,47 +1,36 @@
 overrides:
-  # GHSA-vfj7-8cjw-p6xm: older Sass pulls vulnerable braces via chokidar 3.
-  # Sass 1.105.1 uses chokidar 5, which removes that dependency.
-  'sass@<1.105.1': ^1.105.1
-  # GHSA-6j4f-fj2g-mc7p (<1.1.19, <5.0.10) and GHSA-qhr7-859c-m2p7 (<1.1.20,
-  # <5.0.11): brace-expansion DoS via uncontrolled recursion on nested braces.
-  # GHSA-q2hr-2g5m-vwhr (<1.1.21, <5.0.12, moderate): quadratic-time expansion,
-  # cleared by the same pin. 1.x arrives via eslint -> minimatch, 5.x via
-  # @typescript-eslint -> minimatch and @sentry/nextjs -> its bundler plugins ->
-  # glob -> minimatch: lint and build-time only, never in the runtime bundle.
-  'brace-expansion@<1.1.21': ^1.1.21
-  'brace-expansion@>=4.0.0 <5.0.12': ^5.0.12
-  # vite 8 (via vitest) wants esbuild ^0.27||^0.28 while
-  # tsx/drizzle-kit pull 0.25 — route every consumer to one patched esbuild.
+  # GHSA-67mh-4wv8-2f99 (moderate, esbuild <=0.24.2: its dev server answers
+  # any origin). vite 8 (via vitest) and tsx want 0.28, drizzle-kit ^0.25, and
+  # drizzle-kit's @esbuild-kit/core-utils ~0.18, the vulnerable line — route
+  # every consumer to one patched esbuild. Without this pin `pnpm audit`
+  # reports it again (re-checked 2026-11-20). Dev tooling only.
   'esbuild@>=0.17.0 <0.28.1': ^0.28.1
-  # GHSA-jqff-g426-hqxp: fast-uri <3.1.6 host confusion. GHSA-qw65-cvwx-89v3:
-  # <3.1.7 authority injection via an unvalidated port. GHSA-58mr-gqgx-xq4g:
-  # 3.1.6 itself, host confusion via an unclosed bracket. Dev path via
-  # commitlint, and now also a build-time-only one via @sentry/nextjs ->
-  # @sentry/webpack-plugin. Neither is in the runtime bundle, but the
-  # pre-push audit gate is repo-wide — pin the patched line everywhere.
-  'fast-uri@>=3.0.0 <3.1.7': ^3.1.7
-  # GHSA-2883-xcg3-v3hh: js-yaml <4.3.2 unbounded CPU on empty merge keys.
-  # 27 transitive paths, all tooling.
-  'js-yaml@>=4.0.0 <4.3.2': ^4.3.2
-  # libheif CVEs reachable through sharp <0.35.4, and GHSA-wq5f-xc86-pv6w
-  # (CVE-2026-96889, its librsvg) through sharp <0.35.5. Arrives via next (the
-  # image optimizer, at runtime) and @sentry/nextjs -> @sentry/webpack-plugin.
-  'sharp@<0.35.5': ^0.35.5
-  # GHSA-68fv-2mgg-jv7q: source-map-js <1.2.2 event-loop DoS through indexed
-  # source-map section offsets. Nine paths, all via postcss (next, and
-  # @sentry/nextjs -> webpack's minimizer): build-time CSS processing.
-  'source-map-js@>=1.0.0 <1.2.2': ^1.2.2
-  # GHSA-587h-7wmj-h5pm (high), GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw:
-  # vite 8.2.0–8.2.3 bundles a launch-editor whose path and argument checks
-  # can be bypassed (Windows-only for two of them). Arrives via vitest and
-  # its mocker: the test runner, never the app.
-  'vite@>=8.2.0 <8.2.4': ^8.2.4
+  # GHSA-3g3m-2fjr-6pw4: glob 9 through 14.0.1 keeps walking the filesystem
+  # after its AbortSignal fires; glob 14 also takes minimatch 11, clearing
+  # GHSA-g3hv-75wg-m249 (minimatch >=7 <11.0.1, globparts amplification). The
+  # one consumer is @sentry/bundler-plugins 10, which asks for glob ^13 — a
+  # cross-major pin, but 14 is what Sentry's own 11.x plugin depends on, and
+  # it runs at build time only. It is also now the only thing keeping
+  # minimatch 10 out of the tree. Raised to 14.0.7 on 2026-12-07: 14.0.4
+  # carries GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g (glob <=14.0.5) and
+  # was locked with minimatch 11.0.5 (GHSA-cf2h-pxjq-68xw, high); the fresh
+  # resolution takes minimatch 11.0.10. Drop this with the move to Sentry 11.
+  'glob@>=9.0.0 <14.0.7': 14.0.7
+  # GHSA-6jpm-p5cq-9q44 (moderate, terser <5.51.3 leaks an input source map's
+  # sourcesContent). The one consumer is Sentry 10's bundler plugin, at build
+  # time. Check whether Sentry 11 still needs it before dropping.
+  'terser@>=5.0.0 <5.51.3': ^5.51.3
   # @sentry/nextjs 10's OpenTelemetry 2.x (core, resources, sdk-trace) peers
   # on @opentelemetry/api <1.10, while every other consumer (next, better-auth,
   # drizzle-orm, vitest) takes ^1.x and so resolved the newest, 1.10.0 — an
   # unmet peer on every install. Hold the one shared copy on 1.9 until the SDK
   # moves to OpenTelemetry 3 (Sentry 11), which wants 1.10; drop this then.
   '@opentelemetry/api': ~1.9.1
+  # GHSA-p4f5-76q4-ffq7 (critical, vite >=8.3.0 <8.3.7). vite is vitest's
+  # auto-installed peer, which `pnpm update --depth` does not re-resolve, so
+  # the lockfile sat on 8.3.4. Dev tooling only; drop once a fresh resolution
+  # lands on a patched vite by itself.
+  'vite@>=8.3.0 <8.3.7': ~8.3.7
 
 # pnpm 11 blocks dependency build scripts by default. Without these allows,
 # install looks green but native binaries never compile.

@@ -14,7 +14,8 @@
 import { act } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CheckoutForm, type ResumableOrder } from './checkout-form';
+import { CheckoutForm } from './checkout-form';
+import type { ResumableOrder } from './use-checkout-submission';
 import { DEFAULT_CONTENT } from '@/lib/content/defaults';
 import { COURIER_FEE_TEXT } from '@/lib/orders/delivery-method';
 import { addToCart, clearCart } from '@/features/storefront/cart/cart';

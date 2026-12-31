@@ -20,15 +20,20 @@ import { UserDao } from '@/db/dao/UserDao';
 import type { OrderWithItems } from '@/db/schema/orders';
 import { displayTitle } from '@/lib/catalog/variant';
 import {
+  addressSchema,
   customerNoteSchema,
   type CheckoutInput,
 } from '@/lib/checkout/checkout-input';
-import { computeDiscount } from '@/lib/discount/discount-code';
+import {
+  computeDiscount,
+  discountableSubtotal,
+} from '@/lib/discount/discount-code';
 import {
   COURIER_UNAVAILABLE,
   DELIVERY_METHODS,
   isCourierProvince,
 } from '@/lib/orders/delivery-method';
+import { VISIBLE_CHAR } from '@/lib/validation/text';
 import { isZarinpalEnabled } from '@/lib/zarinpal/client';
 import {
   OPEN_ORDER_STATUSES,
@@ -73,7 +78,7 @@ const insufficientStock = (title: string) =>
  * Both birth states reserve stock until a sweep releases it: a Zarinpal
  * checkout's `pending_payment` after an hour (`src/logic/payments/reconcile.ts`)
  * and a card-to-card checkout's `awaiting_receipt` after half an hour
- * (`src/logic/orders/expire-receipt-orders.ts`), both on the five-minute
+ * (`src/logic/orders/lifecycle.ts`), both on the five-minute
  * schedule the server runs (`src/logic/orders/order-sweeps.ts`). Within that
  * window one phone-verified account looping `POST /api/checkout` could still
  * zero the catalog (denial of inventory); this cap bounds that, for both
@@ -96,14 +101,14 @@ export const MAX_OPEN_ORDERS = 5;
  * orders on `/admin-panel/orders`. This cap is the one chokepoint that bounds
  * that, for both payment methods at once.
  *
- * 30/hour is far above any real shopper — and above the machines: the E2E
- * suite's single throwaway customer places 19 orders a run (AGENTS.md,
+ * 40/hour is far above any real shopper — and above the machines: the E2E
+ * suite's single throwaway customer places 31 orders a run (e2e/README.md,
  * «Checkout is rate-capped per account»). Keep that headroom if the suite grows.
  *
  * Deliberately NOT status-aware: cancelling an order must not give the quota
  * back (see `OrderDao.countCreatedSince`). Only time does.
  */
-export const MAX_ORDERS_PER_WINDOW = 30;
+export const MAX_ORDERS_PER_WINDOW = 40;
 export const ORDER_RATE_WINDOW_MS = 60 * 60 * 1000;
 
 /**
@@ -159,6 +164,8 @@ const READ_COMMITTED = { isolationLevel: 'read committed' } as const;
  *     (with the discount amount + code snapshotted), and (COD only) a `pending`
  *     payment row. Any step failing throws, and the transaction rolls the whole
  *     order — every reservation and the usage claim — back.
+ *  7. Name a nameless account after this order's recipient, in the same
+ *     transaction, so a rolled-back order names nobody.
  */
 export const createOrder = async (
   userId: string,
@@ -237,7 +244,7 @@ export const createOrder = async (
       // request holding a pool connection until its turn; the /api/* rate limit
       // bounds that queue. The caps stay per account: N verified phones still
       // make N × MAX_ORDERS_PER_WINDOW an hour — the global SMS cap's job.
-      await UserDao.lockForCheckout(tx, userId);
+      const account = await UserDao.lockForCheckout(tx, userId);
 
       // 3b. A replay that queued behind its own first attempt. That attempt has
       // committed by now, so hand its order back BEFORE the caps: it may be the
@@ -283,6 +290,13 @@ export const createOrder = async (
 
       const items: OrderItemInput[] = [];
       let subtotal = 0;
+      // What a discount code may apply to: the reserved rows' prices, so a sale
+      // that started or ended while the cart sat is read as it is now.
+      const pricedLines: {
+        price: number;
+        oldPrice: number | null;
+        qty: number;
+      }[] = [];
 
       for (const line of lines) {
         const field = `items.${line.index}`;
@@ -334,6 +348,11 @@ export const createOrder = async (
           qty: line.qty,
         });
         subtotal += reserved.price * line.qty;
+        pricedLines.push({
+          price: reserved.price,
+          oldPrice: reserved.oldPrice,
+          qty: line.qty,
+        });
       }
 
       // A courier's ride is the shopper's to pay on delivery: the shop adds no
@@ -354,16 +373,20 @@ export const createOrder = async (
       let discount = 0;
       let discountCode: string | null = null;
       if (input.discountCode !== undefined) {
+        // Sale-priced lines take no code (`discountableSubtotal`): the percent,
+        // the fixed amount's clamp and the minimum are all measured on the rest.
+        const discountable = discountableSubtotal(pricedLines);
         const found = await DiscountCodeDao.findByCode(tx, input.discountCode);
         const applicable = assertDiscountApplicable(
           found,
-          subtotal,
+          discountable,
           new Date(),
+          pricedLines.some((line) => line.oldPrice !== null),
         );
         const claimed = await DiscountCodeDao.claim(tx, applicable.id);
         if (!claimed)
           throw new CheckoutError(DISCOUNT_FIELD, DISCOUNT_EXHAUSTED);
-        discount = computeDiscount(claimed, subtotal);
+        discount = computeDiscount(claimed, discountable);
         discountCode = claimed.code;
       }
 
@@ -400,7 +423,11 @@ export const createOrder = async (
           recipientName: input.address.recipientName,
           recipientPhone: input.address.recipientPhone,
           city: input.address.city,
-          postalCode: input.address.postalCode,
+          // Parsed again for the note's reason below: a blank from a caller
+          // that skipped the route stores as none, never as ''.
+          postalCode:
+            addressSchema.shape.postalCode.parse(input.address.postalCode) ??
+            null,
           addressLine: input.address.addressLine,
           // The route parsed it already; parsed again because the type is the
           // schema's input, so a caller that skipped the route (a script, a
@@ -416,8 +443,15 @@ export const createOrder = async (
         tx,
       );
 
-      // COD gets its single `pending` row now; it flips to `paid` only via
-      // transitionOrder on delivery. Zarinpal creates its row at payment-request
+      // 7. A nameless account takes this order's recipient name (see
+      // `fillBlankName`); only if this order commits.
+      const recipientName = input.address.recipientName.trim();
+      if (account?.name === '' && VISIBLE_CHAR.test(recipientName)) {
+        await UserDao.fillBlankName(tx, userId, recipientName);
+      }
+
+      // COD gets its single `pending` row now; it flips to `paid` when the
+      // admin confirms the transfer (`confirmPayment`). Zarinpal creates its row at payment-request
       // time (story 15), keyed by the gateway authority — none here.
       if (input.paymentMethod === PAYMENT_METHODS.COD) {
         await PaymentDao.create(

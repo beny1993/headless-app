@@ -41,7 +41,8 @@ export const addresses = pgTable(
       .notNull()
       .references(() => provinces.id, { onDelete: 'restrict' }),
     city: text('city').notNull(),
-    postalCode: text('postal_code').notNull(),
+    /** Optional: null when the shopper left it blank. */
+    postalCode: text('postal_code'),
     addressLine: text('address_line').notNull(),
     createdAt,
     updatedAt,

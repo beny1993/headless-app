@@ -113,6 +113,24 @@ describe.skipIf(!databaseReachable)('createOrder', () => {
     ...overrides,
   });
 
+  describe('the optional postal code', () => {
+    it('stores none — never a blank — for a caller that skipped the route', async () => {
+      const user = await fx.user();
+      const category = await fx.category();
+      const product = await fx.product(category, { stock: 5 });
+      const prov = await province();
+      const input = buildInput(prov, [{ productId: product.id, qty: 1 }]);
+
+      const order = await createOrder(user.id, {
+        ...input,
+        address: { ...input.address, postalCode: '  ' },
+      });
+      fx.remember(order.id);
+
+      expect(order.postalCode).toBeNull();
+    });
+  });
+
   describe('server-authoritative money', () => {
     it('re-prices every line from products.price and computes totals server-side', async () => {
       const user = await fx.user();

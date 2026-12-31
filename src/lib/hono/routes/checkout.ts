@@ -115,6 +115,8 @@ const DiscountPreviewSchema = z
     // subtotal, so `subtotal - discount` is never negative.
     subtotal: z.number().int().nonnegative(),
     discount: z.number().int().nonnegative(),
+    // A sale-priced line takes no code; the form notes it when a code is in.
+    hasSaleItems: z.boolean(),
   })
   .openapi('DiscountPreview');
 
@@ -150,7 +152,8 @@ export const checkoutPreviewRoute = createRoute({
     401: errorResponse('No session'),
     422: errorResponse(
       'A valid body with a code the server refused — invalid/expired/exhausted/' +
-        'below-minimum; errors[] names the discountCode field',
+        'below-minimum, or a cart of sale items only; errors[] names the ' +
+        'discountCode field',
     ),
   },
 });

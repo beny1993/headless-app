@@ -1,4 +1,5 @@
 import { requireAdmin } from '@/lib/auth/session';
+import { OrderNumber } from '@/components/order-number';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -18,9 +19,11 @@ import {
   PAYMENT_METHODS,
 } from '@/lib/orders/order-status';
 import {
+  orderStageBadge,
   orderStatusBadge,
   paymentStatusBadge,
 } from '@/lib/orders/order-status-display';
+import { orderStage } from '@/lib/orders/order-stage';
 import { getAdminOrder } from '@/logic/orders/get-admin-order';
 import {
   CUSTOMER_NOTE_LABEL,
@@ -58,7 +61,8 @@ export default async function AdminOrderDetailPage({
   const order = await getAdminOrder(parsed.data);
   if (!order) notFound();
 
-  const badge = orderStatusBadge(order.status);
+  const stage = orderStage(order);
+  const badge = orderStageBadge(stage);
 
   return (
     <div className="max-w-4xl">
@@ -89,7 +93,7 @@ export default async function AdminOrderDetailPage({
         </div>
         <div className="text-end">
           <h1 className="nums text-2xl font-black">
-            سفارش #{toPersianDigits(order.orderNo)}
+            سفارش <OrderNumber orderNo={order.orderNo} />
           </h1>
           <p className="text-muted-foreground text-sm">
             {formatJalali(order.createdAt)}
@@ -157,7 +161,7 @@ export default async function AdminOrderDetailPage({
           {order.paymentMethod === PAYMENT_METHODS.COD && (
             <OrderReceipts
               orderId={order.id}
-              status={order.status}
+              stage={stage}
               receipts={order.receipts}
             />
           )}
@@ -165,10 +169,17 @@ export default async function AdminOrderDetailPage({
           <section className="border-border rounded-2xl border bg-white p-5">
             <h2 className="mb-1 font-bold">تغییر وضعیت</h2>
             <p className="text-muted-foreground mb-4 text-xs">
-              فقط وضعیت‌های مجاز بعدی نمایش داده می‌شوند. «پرداخت شده» و
-              «ناموفق» را درگاه تعیین می‌کند، نه اپراتور.
+              فقط وضعیت‌های مجاز بعدی نمایش داده می‌شوند. «
+              {orderStatusBadge(ORDER_STATUSES.PAID).label}» و «
+              {orderStatusBadge(ORDER_STATUSES.FAILED).label}» را درگاه تعیین
+              می‌کند، نه اپراتور.
             </p>
-            <OrderTransition orderId={order.id} status={order.status} />
+            <OrderTransition
+              orderId={order.id}
+              status={order.status}
+              deliveryMethod={order.deliveryMethod}
+              actions={order.actions}
+            />
           </section>
         </div>
 
@@ -208,9 +219,20 @@ export default async function AdminOrderDetailPage({
             <p className="text-muted-foreground text-sm leading-relaxed">
               {order.city} · {order.addressLine}
             </p>
-            <p className="text-muted-foreground nums mt-1 text-sm">
-              کد پستی: {toPersianDigits(order.postalCode)}
-            </p>
+            {order.postalCode && (
+              <p className="text-muted-foreground nums mt-1 text-sm">
+                کد پستی: {toPersianDigits(order.postalCode)}
+              </p>
+            )}
+            {/* As stored and as the shopper copies it: ASCII, never folded. */}
+            {order.trackingCode && (
+              <p className="mt-2 text-sm">
+                <span className="text-muted-foreground">کد رهگیری پست: </span>
+                <span dir="ltr" className="font-mono font-medium select-all">
+                  {order.trackingCode}
+                </span>
+              </p>
+            )}
           </section>
 
           {order.customerNote && (
@@ -240,9 +262,9 @@ export default async function AdminOrderDetailPage({
                           role="alert"
                           className="border-destructive/30 bg-destructive-soft text-destructive rounded-lg border p-3 font-bold"
                         >
-                          نیاز به بازپرداخت دستی: مبلغ دریافت شده اما به این
-                          سفارش تخصیص نیافته است. پرداخت را بررسی و وجه را
-                          بازگردانید.
+                          {payment.manualRefund === 'cancelled_after_payment'
+                            ? 'نیاز به بازپرداخت دستی: این سفارش بعد از دریافت پرداخت لغو شده است. وجه را به مشتری بازگردانید.'
+                            : 'نیاز به بازپرداخت دستی: مبلغ دریافت شده اما به این سفارش تخصیص نیافته است. پرداخت را بررسی و وجه را بازگردانید.'}
                         </p>
                       )}
                       <PaymentRow
@@ -261,19 +283,24 @@ export default async function AdminOrderDetailPage({
                         label="مبلغ"
                         value={formatToman(payment.amount)}
                       />
-                      {/* Authority and ref id are opaque gateway keys an admin
-                          copies verbatim into Zarinpal's panel to reconcile —
-                          render them as-is, never Persian-digit folded. */}
+                      {/* «شناسه پرداخت» is what the shopper reads on their
+                          own order page (`paymentReference`): the shop's own
+                          for card to card, Zarinpal's ref id once verified.
+                          Authority is Zarinpal's alone — the opaque key an
+                          admin copies verbatim into its panel to reconcile.
+                          All render as-is, never Persian-digit folded. */}
                       <PaymentRow
                         label="شناسه پرداخت"
-                        value={payment.authority ?? '—'}
+                        value={payment.reference ?? '—'}
                         ltr
                       />
-                      <PaymentRow
-                        label="کد پیگیری"
-                        value={payment.refId ?? '—'}
-                        ltr
-                      />
+                      {payment.method !== PAYMENT_METHODS.COD && (
+                        <PaymentRow
+                          label="Authority زرین‌پال"
+                          value={payment.authority ?? '—'}
+                          ltr
+                        />
+                      )}
                       {payment.cardPan && (
                         <PaymentRow
                           label="کارت"

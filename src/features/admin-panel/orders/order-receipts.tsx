@@ -1,6 +1,8 @@
 import { apiAdminOrderReceiptPath } from '@/lib/constant/paths';
 import { formatJalaliDateTime, formatNumber } from '@/lib/format';
-import { ORDER_STATUSES, type OrderStatus } from '@/lib/orders/order-status';
+import type { OrderStage } from '@/lib/orders/order-stage';
+import { ORDER_STATUSES } from '@/lib/orders/order-status';
+import { orderStatusBadge } from '@/lib/orders/order-status-display';
 import {
   OPENS_IN_NEW_TAB,
   receiptAlt,
@@ -9,19 +11,19 @@ import {
 import type { AdminReceipt } from '@/logic/orders/get-admin-order';
 
 /**
- * A card-to-card order's receipts, where the admin checks them before shipping
- * — or cancels, with a reason. Server-rendered: each thumbnail is the receipt
+ * A card-to-card order's receipts, where the admin checks them before
+ * confirming the transfer and shipping — or cancels, with a reason. Server-rendered: each thumbnail is the receipt
  * itself through the admin's authenticated route (a plain `<img>`, never
  * `next/image`, whose optimizer would fetch it without the admin's session and
  * cache it), opening full size in a new tab.
  */
 export function OrderReceipts({
   orderId,
-  status,
+  stage,
   receipts,
 }: {
   orderId: string;
-  status: OrderStatus;
+  stage: OrderStage;
   receipts: AdminReceipt[];
 }) {
   return (
@@ -30,7 +32,7 @@ export function OrderReceipts({
         <h2 className="font-bold">رسیدهای پرداخت</h2>
         {receipts.length > 0 && (
           <span className="bg-secondary rounded-full px-2.5 py-1 text-xs font-medium">
-            {receiptsLabel(status)}
+            {receiptsLabel(stage)}
           </span>
         )}
       </div>
@@ -40,9 +42,10 @@ export function OrderReceipts({
           <p className="text-muted-foreground text-sm">
             رسیدی در سایت بارگذاری نشده است.
           </p>
-          {status === ORDER_STATUSES.AWAITING_RECEIPT && (
+          {stage.status === ORDER_STATUSES.AWAITING_RECEIPT && (
             <p className="text-muted-foreground mt-1 text-xs">
-              اگر رسید را در پیام گرفتی، سفارش را به «در حال پردازش» ببر.
+              اگر رسید را در پیام گرفتی، سفارش را به «
+              {orderStatusBadge(ORDER_STATUSES.PROCESSING).label}» ببر.
             </p>
           )}
         </>

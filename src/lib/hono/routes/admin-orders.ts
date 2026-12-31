@@ -13,6 +13,7 @@
 // keep in step. What must be an API is the transition (a client mutation) and the
 // by-id read (the projection the security pass probes).
 import { deliveryMethodSchema } from '@/lib/orders/delivery-method';
+import { TRACKING_CODE_REQUIRED_MESSAGE } from '@/lib/orders/tracking';
 import { createRoute, type RouteHandler } from '@hono/zod-openapi';
 import type { Env } from 'hono';
 import { z } from 'zod';
@@ -23,7 +24,7 @@ import {
   paymentMethodSchema,
   paymentStatusSchema,
 } from '@/lib/orders/order-status';
-import { adminTransitionOrder } from '@/logic/orders/admin-transition';
+import { adminMoveOrder, confirmPayment } from '@/logic/orders/lifecycle';
 import { getAdminOrder, type AdminOrder } from '@/logic/orders/get-admin-order';
 import { apiError, apiSuccess, apiSuccessSchema } from '../envelope';
 import {
@@ -41,6 +42,12 @@ const ILLEGAL_TRANSITION_MESSAGE =
 /** The order moved under the operator before the change was applied. */
 const TRANSITION_CONFLICT_MESSAGE =
   'وضعیت سفارش هم‌زمان تغییر کرده است؛ صفحه را تازه کن و دوباره تلاش کن.';
+/** A card-to-card order shipped before its transfer was confirmed. */
+const PAYMENT_UNCONFIRMED_MESSAGE =
+  'اول رسید را بررسی و «تأیید پرداخت» را بزن، بعد سفارش را ارسال کن.';
+/** «تأیید پرداخت» on an order that has no card-to-card transfer to confirm now. */
+const NOTHING_TO_CONFIRM_MESSAGE =
+  'فقط پرداخت کارت به کارتِ سفارشی که رسیدش رسیده و هنوز ارسال نشده قابل تأیید است.';
 
 const AdminOrderItemSchema = z
   .object({
@@ -63,6 +70,8 @@ const AdminPaymentSchema = z
     amount: z.number().int().nonnegative(),
     authority: z.string().nullable(),
     refId: z.string().nullable(),
+    /** «شناسه پرداخت»: the shop's own for card to card, else the ref id. */
+    reference: z.string().nullable(),
     cardPan: z.string().nullable(),
     failureReason: z.string().nullable(),
     needsManualRefund: z.boolean(),
@@ -99,12 +108,14 @@ const AdminOrderDetailSchema = z
     recipientName: z.string(),
     recipientPhone: z.string(),
     city: z.string(),
-    postalCode: z.string(),
+    postalCode: z.string().nullable(),
     addressLine: z.string(),
     /** Why an admin cancelled it; null unless it was cancelled with a reason. */
     cancellationReason: z.string().nullable(),
     /** The shopper's own note from checkout; null when they left none. */
     customerNote: z.string().nullable(),
+    /** The post's tracking code, set when a post order shipped; else null. */
+    trackingCode: z.string().nullable(),
     createdAt: z.iso.datetime(),
     items: z.array(AdminOrderItemSchema),
     payments: z.array(AdminPaymentSchema),
@@ -136,6 +147,7 @@ const toAdminOrderResponse = (order: AdminOrder): AdminOrderDetailResponse => ({
   addressLine: order.addressLine,
   cancellationReason: order.cancellationReason,
   customerNote: order.customerNote,
+  trackingCode: order.trackingCode,
   createdAt: order.createdAt.toISOString(),
   items: order.items.map((item) => ({
     productId: item.productId,
@@ -150,6 +162,7 @@ const toAdminOrderResponse = (order: AdminOrder): AdminOrderDetailResponse => ({
     amount: payment.amount,
     authority: payment.authority,
     refId: payment.refId,
+    reference: payment.reference,
     cardPan: payment.cardPan,
     failureReason: payment.failureReason,
     needsManualRefund: payment.needsManualRefund,
@@ -238,8 +251,9 @@ export const adminOrderTransitionRoute = createRoute({
       description: 'The order after the transition',
     },
     400: errorResponse(
-      'Invalid body, an illegal transition from the current status, or a ' +
-        'cancel without a reason',
+      'Invalid body, an illegal transition from the current status, a ' +
+        'cancel without a reason, a post order shipped without a tracking ' +
+        'code, or a card-to-card order shipped before its payment was confirmed',
     ),
     401: errorResponse('No session'),
     403: errorResponse('Signed in, but not an admin'),
@@ -253,9 +267,9 @@ export const adminOrderTransitionHandler: RouteHandler<
   Env & AuthedEnv
 > = async (c) => {
   const { id } = c.req.valid('param');
-  const { to, reason } = c.req.valid('json');
+  const { to, reason, trackingCode } = c.req.valid('json');
 
-  const result = await adminTransitionOrder(id, to, reason);
+  const result = await adminMoveOrder(id, to, { reason, trackingCode });
   switch (result.outcome) {
     case 'not_found':
       return c.json(apiError(ADMIN_ORDER_NOT_FOUND_MESSAGE), 404);
@@ -263,12 +277,67 @@ export const adminOrderTransitionHandler: RouteHandler<
       return c.json(apiError(ILLEGAL_TRANSITION_MESSAGE), 400);
     case 'reason_required':
       return c.json(apiError(CANCELLATION_REASON_REQUIRED_MESSAGE), 400);
+    case 'tracking_required':
+      return c.json(apiError(TRACKING_CODE_REQUIRED_MESSAGE), 400);
+    case 'payment_unconfirmed':
+      return c.json(apiError(PAYMENT_UNCONFIRMED_MESSAGE), 400);
     case 'conflict':
       return c.json(apiError(TRANSITION_CONFLICT_MESSAGE), 409);
     case 'ok': {
       // Re-read for the response projection. A null here means the order was
       // deleted between the commit and this read — vanishingly unlikely, and 404
       // is the honest answer.
+      const order = await getAdminOrder(id);
+      if (!order) return c.json(apiError(ADMIN_ORDER_NOT_FOUND_MESSAGE), 404);
+      return c.json(apiSuccess(toAdminOrderResponse(order)), 200);
+    }
+  }
+};
+
+// ── Payment confirmation ─────────────────────────────────────────────────────
+
+export const adminOrderConfirmPaymentRoute = createRoute({
+  method: 'post',
+  path: '/admin/orders/{id}/confirm-payment',
+  tags: ['admin'],
+  summary:
+    "Confirm a processing card-to-card order's transfer (admin only); " +
+    'idempotent, tells the shopper once',
+  request: { params: IdParamSchema },
+  responses: {
+    200: {
+      content: {
+        'application/json': {
+          schema: apiSuccessSchema(
+            AdminOrderDetailSchema,
+            'AdminOrderPaymentConfirmed',
+          ),
+        },
+      },
+      description: 'The order with its payment confirmed',
+    },
+    400: errorResponse(
+      'Not a card-to-card order in processing: nothing to confirm',
+    ),
+    401: errorResponse('No session'),
+    403: errorResponse('Signed in, but not an admin'),
+    404: errorResponse('No such order'),
+  },
+});
+
+export const adminOrderConfirmPaymentHandler: RouteHandler<
+  typeof adminOrderConfirmPaymentRoute,
+  Env & AuthedEnv
+> = async (c) => {
+  const { id } = c.req.valid('param');
+  const result = await confirmPayment(id);
+  switch (result.outcome) {
+    case 'not_found':
+      return c.json(apiError(ADMIN_ORDER_NOT_FOUND_MESSAGE), 404);
+    case 'illegal':
+      return c.json(apiError(NOTHING_TO_CONFIRM_MESSAGE), 400);
+    case 'ok':
+    case 'already_confirmed': {
       const order = await getAdminOrder(id);
       if (!order) return c.json(apiError(ADMIN_ORDER_NOT_FOUND_MESSAGE), 404);
       return c.json(apiSuccess(toAdminOrderResponse(order)), 200);

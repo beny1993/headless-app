@@ -34,6 +34,7 @@ export const waitingCardToCardOrder: OwnedOrder = {
   idempotencyKey: '22222222-2222-4222-8222-222222222222',
   cancellationReason: null,
   customerNote: null,
+  trackingCode: null,
   createdAt: PLACED_AT,
   updatedAt: PLACED_AT,
   items: [
@@ -53,6 +54,7 @@ export const waitingCardToCardOrder: OwnedOrder = {
       method: PAYMENT_METHODS.COD,
       status: PAYMENT_STATUSES.PENDING,
       paidAt: null,
+      reference: '0123456789',
     },
   ],
   receipts: [],

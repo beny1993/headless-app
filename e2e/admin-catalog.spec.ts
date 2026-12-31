@@ -347,6 +347,9 @@ test('an admin adds a product with photos, reorders them, reprices it and delete
     const removeThird = page.getByRole('button', {
       name: `حذف عکس ${formatNumber(3)}`,
     });
+    // `focus()` does not wait for a disabled control the way a click does: wait
+    // for the hydrated, enabled button first, or a cold dev server drops the key.
+    await expect(removeThird).toBeEnabled();
     await removeThird.focus();
     await page.keyboard.press('Enter');
     const removeSecond = page.getByRole('button', {

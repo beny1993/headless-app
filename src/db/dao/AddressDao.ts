@@ -30,7 +30,7 @@ const columns = (input: AddressInput) => ({
   recipientPhone: input.recipientPhone,
   provinceId: input.provinceId,
   city: input.city,
-  postalCode: input.postalCode,
+  postalCode: input.postalCode ?? null,
   addressLine: input.addressLine,
 });
 

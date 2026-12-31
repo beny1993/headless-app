@@ -18,6 +18,7 @@ import {
   PanelTop,
   Settings,
   ShoppingCart,
+  Megaphone,
   Tag,
   TrendingUp,
   Users,
@@ -87,6 +88,12 @@ const NAV_ITEMS: NavItem[] = [
     href: PROTECTED_PATHS.INSIGHTS,
     label: 'پرطرفدارها',
     icon: TrendingUp,
+    match: 'prefix',
+  },
+  {
+    href: PROTECTED_PATHS.CAMPAIGN,
+    label: 'کمپین حراج',
+    icon: Megaphone,
     match: 'prefix',
   },
   {

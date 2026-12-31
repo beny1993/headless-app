@@ -21,7 +21,7 @@ import {
 } from '@/lib/orders/order-status';
 import { receiptSchema } from '@/lib/orders/receipt';
 import { getOwnedOrder, type OwnedOrder } from '@/logic/checkout/get-order';
-import { shopperCancelOrder } from '@/logic/orders/shopper-cancel';
+import { cancelByShopper } from '@/logic/orders/lifecycle';
 import { apiError, apiSuccess, apiSuccessSchema } from '../envelope';
 import {
   IdParamSchema,
@@ -51,6 +51,8 @@ const OrderPaymentSchema = z
     method: paymentMethodSchema,
     status: paymentStatusSchema,
     paidAt: z.iso.datetime().nullable(),
+    /** «شناسه پرداخت»: the shop's own for card to card, else Zarinpal's ref id. */
+    reference: z.string().nullable(),
   })
   .openapi('OrderPayment');
 
@@ -74,12 +76,14 @@ const OrderDetailSchema = z
     recipientName: z.string(),
     recipientPhone: z.string(),
     city: z.string(),
-    postalCode: z.string(),
+    postalCode: z.string().nullable(),
     addressLine: z.string(),
     /** Why an admin cancelled it, for the shopper; null unless cancelled so. */
     cancellationReason: z.string().nullable(),
     /** The shopper's own note from checkout; null when they left none. */
     customerNote: z.string().nullable(),
+    /** The post's tracking code once a post order shipped; else null. */
+    trackingCode: z.string().nullable(),
     createdAt: z.iso.datetime(),
     items: z.array(OrderItemSchema),
     payments: z.array(OrderPaymentSchema),
@@ -112,6 +116,7 @@ const toOrderDetail = (order: OwnedOrder): OrderDetailResponse => ({
   addressLine: order.addressLine,
   cancellationReason: order.cancellationReason,
   customerNote: order.customerNote,
+  trackingCode: order.trackingCode,
   createdAt: order.createdAt.toISOString(),
   items: order.items.map((item) => ({
     productId: item.productId,
@@ -124,6 +129,7 @@ const toOrderDetail = (order: OwnedOrder): OrderDetailResponse => ({
     method: payment.method,
     status: payment.status,
     paidAt: payment.paidAt ? payment.paidAt.toISOString() : null,
+    reference: payment.reference,
   })),
   receipts: order.receipts.map((receipt) => ({
     id: receipt.id,
@@ -171,7 +177,7 @@ export const orderDetailHandler: RouteHandler<
 /**
  * POST /api/orders/{id}/cancel — the owner cancels their own open order (waiting
  * for its receipt or its online payment): the way out of checkout's open-order
- * cap. Owner-scoped by `shopperCancelOrder`, so someone else's order is a 404
+ * cap. Owner-scoped by `cancelByShopper`, so someone else's order is a 404
  * like a missing one; one that has left the shopper's hands is a 409.
  */
 export const orderCancelRoute = createRoute({
@@ -207,7 +213,7 @@ export const orderCancelHandler: RouteHandler<
   Env & AuthedEnv
 > = async (c) => {
   const { id } = c.req.valid('param');
-  const result = await shopperCancelOrder(id, c.get('user').id);
+  const result = await cancelByShopper(id, c.get('user').id);
   switch (result.outcome) {
     case 'not_found':
       return c.json(apiError(ORDER_NOT_FOUND_MESSAGE), 404);

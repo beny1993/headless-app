@@ -14,6 +14,7 @@
 // owner-scoped detail route, never here.
 import { z } from 'zod';
 import type { OrderSummaryRow } from '@/db/dao/OrderDao';
+import { deliveryMethodSchema } from './delivery-method';
 import { orderStatusSchema, paymentMethodSchema } from './order-status';
 
 /**
@@ -25,9 +26,11 @@ export const orderSummarySchema = z.object({
   orderNo: z.number().int().positive(),
   status: orderStatusSchema,
   paymentMethod: paymentMethodSchema,
+  deliveryMethod: deliveryMethodSchema,
   total: z.number().int().nonnegative(),
   createdAt: z.iso.datetime(),
   itemCount: z.number().int().nonnegative(),
+  isPaid: z.boolean(),
 });
 
 /** One order-history row, as the account orders tab renders it. Import, don't restate. */
@@ -39,7 +42,9 @@ export const toOrderSummary = (row: OrderSummaryRow): OrderSummaryResponse => ({
   orderNo: row.orderNo,
   status: row.status,
   paymentMethod: row.paymentMethod,
+  deliveryMethod: row.deliveryMethod,
   total: row.total,
   createdAt: row.createdAt.toISOString(),
   itemCount: row.itemCount,
+  isPaid: row.isPaid,
 });

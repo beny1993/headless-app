@@ -235,7 +235,10 @@ export const auth = betterAuth({
       // Consequence to weigh at review: a read of `verification` (a backup,
       // drizzle-studio, a future SQL bug) yields a live sign-in code, and
       // since `pnpm create-admin` promotes a phone account, that includes
-      // admins. Revisit on the next Better Auth upgrade.
+      // admins. Re-checked at 1.7.26: still no `storeOTP` on the phone plugin.
+      // An expired row can now outlive its code a little, since 1.7.26 sweeps
+      // expired verifications at most once a minute, but a dead code signs
+      // nobody in. Revisit on the next Better Auth upgrade.
       expiresIn: 120,
       otpLength: OTP_CODE_LENGTH,
       // Three wrong guesses, then the fourth request is refused.
@@ -254,7 +257,8 @@ export const auth = betterAuth({
       // (`input: false` above), so every account born this way is a customer.
       //
       // The name starts blank: checkout prefills the recipient name from it,
-      // and the number there reads as a name nobody typed. Omitting
+      // and the number there reads as a name nobody typed. The first order's
+      // recipient name fills it (`UserDao.fillBlankName`). Omitting
       // `getTempName` is no way to say so — the plugin then stores the raw
       // `+989…` instead.
       signUpOnVerification: {

@@ -3,6 +3,7 @@ import type { DiscountCode } from '@/db/schema/discounts';
 import {
   DISCOUNT_TYPES,
   computeDiscount,
+  discountableSubtotal,
   discountCodeInputSchema,
   normalizeCode,
   toDiscountView,
@@ -251,5 +252,24 @@ describe('toDiscountView', () => {
 
   it('keeps a code that never expires as an explicit null', () => {
     expect(toDiscountView(row(null)).expiresAt).toBeNull();
+  });
+});
+
+describe('discountableSubtotal', () => {
+  it('sums only the lines without a «was» price', () => {
+    expect(
+      discountableSubtotal([
+        { price: 100_000, oldPrice: null, qty: 2 },
+        { price: 80_000, oldPrice: 120_000, qty: 3 },
+        { price: 5_000, oldPrice: null, qty: 1 },
+      ]),
+    ).toBe(205_000);
+  });
+
+  it('is 0 for an empty cart and for a cart of sale items only', () => {
+    expect(discountableSubtotal([])).toBe(0);
+    expect(
+      discountableSubtotal([{ price: 80_000, oldPrice: 120_000, qty: 1 }]),
+    ).toBe(0);
   });
 });

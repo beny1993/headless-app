@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm';
 import { db, type Tx } from '@/db';
 import { escapeLike } from '@/db/dao/like-pattern';
+import { foldPersianLetters } from '@/lib/catalog/search-text';
 import { isRevenueOrder } from '@/db/dao/OrderDao';
 import { ROLES, users, type Role, type User } from '@/db/schema/auth';
 import { orders } from '@/db/schema/orders';
@@ -64,6 +65,10 @@ const ADMIN_USER_FIELDS = {
   totalSpent: sql<number>`(${TOTAL_SPENT})`.mapWith(Number),
 };
 
+/** `foldPersianLetters` in SQL: each Arabic letter maps to the one below it. */
+const ARABIC_LETTERS = 'يىك';
+const PERSIAN_LETTERS = 'ییک';
+
 /** The list's `where` for one search term (see `classifyUserSearch`). */
 function searchWhere(search: string | undefined): SQL | undefined {
   if (!search) return undefined;
@@ -75,7 +80,13 @@ function searchWhere(search: string | undefined): SQL | undefined {
       // Digits only after the `+98`, so nothing in it is a wildcard.
       return like(users.phoneNumber, `${match.prefix}%`);
     case 'name':
-      return ilike(users.name, `%${escapeLike(match.text)}%`);
+      // Arabic yeh/kaf folded to Persian on both sides, as `foldPersianLetters`
+      // does: a name typed on an Arabic keyboard at checkout is found by a
+      // search typed in Persian, and the other way round.
+      return ilike(
+        sql`translate(${users.name}, ${ARABIC_LETTERS}, ${PERSIAN_LETTERS})`,
+        `%${escapeLike(foldPersianLetters(match.text))}%`,
+      );
   }
 }
 
@@ -94,6 +105,20 @@ export class UserDao {
       .where(eq(users.phoneNumber, phone))
       .limit(1);
     return rows[0] ?? null;
+  }
+
+  /**
+   * The phone number of user `id` — where the shopper's own order SMS go
+   * (`src/logic/orders/notify-customer.ts`). `null` for no such user, and for
+   * an email-era account that never had a phone.
+   */
+  static async getPhoneNumber(id: string): Promise<string | null> {
+    const [row] = await db
+      .select({ phoneNumber: users.phoneNumber })
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+    return row?.phoneNumber ?? null;
   }
 
   /**
@@ -137,16 +162,35 @@ export class UserDao {
    * lock, so an account's sign-in queues behind every checkout from that same
    * account already queued — never another account's.
    *
+   * Returns the locked row's name, for checkout's step 7 (`fillBlankName`).
+   *
    * It must be the transaction's FIRST lock. Product rows are only ever locked
    * after it, in `byProductId` order, so no two transactions can hold these in
    * opposite orders and deadlock.
    */
-  static async lockForCheckout(tx: Tx, id: string): Promise<void> {
-    await tx
-      .select({ id: users.id })
+  static async lockForCheckout(
+    tx: Tx,
+    id: string,
+  ): Promise<{ name: string } | undefined> {
+    const [row] = await tx
+      .select({ name: users.name })
       .from(users)
       .where(eq(users.id, id))
       .for('no key update');
+    return row;
+  }
+
+  /**
+   * Sets user `id`'s name to `name` only where it is still `''`, the value a
+   * phone sign-up is born with (`getTempName` in `src/lib/auth/index.ts`): a set
+   * name is never overwritten. Checkout's step 7 calls it with the order's
+   * trimmed recipient name.
+   */
+  static async fillBlankName(tx: Tx, id: string, name: string): Promise<void> {
+    await tx
+      .update(users)
+      .set({ name })
+      .where(and(eq(users.id, id), eq(users.name, '')));
   }
 
   /** Creates a customer unless an elevated role is asked for explicitly. */

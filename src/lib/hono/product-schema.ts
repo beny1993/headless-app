@@ -30,6 +30,8 @@ export const ProductSchema = z
     sku: z.string(),
     brand: z.string().nullable(),
     benefit: z.string().nullable(),
+    /** Other names it is searched by, comma-separated (`splitAlternateNames`). */
+    alternateNames: z.string().nullable(),
     description: z.string().nullable(),
     /** Integer Toman. Never a float, never a string. */
     price: z.number().int().positive(),

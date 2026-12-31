@@ -17,7 +17,6 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
-  bigserial,
   check,
   index,
   integer,
@@ -40,6 +39,7 @@ import {
   DELIVERY_METHOD_VALUES,
 } from '@/lib/orders/delivery-method';
 import { MAX_RECEIPT_BYTES } from '@/lib/orders/receipt';
+import { ORDER_NO_MAX, ORDER_NO_MIN } from '@/lib/orders/order-number';
 import { products } from '@/db/schema/catalog';
 import { provinces } from '@/db/schema/shipping';
 import { users } from '@/db/schema/auth';
@@ -58,16 +58,32 @@ export const paymentStatusEnum = pgEnum(
   PAYMENT_STATUS_VALUES,
 );
 
+/**
+ * The database's draw of a new order number: uniform over
+ * `ORDER_NO_MIN..ORDER_NO_MAX`. Built from the shared range, so the two cannot
+ * drift; the integers are ours, never input.
+ */
+const ORDER_NO_DEFAULT_SQL = `(${ORDER_NO_MIN} + floor(random() * ${
+  ORDER_NO_MAX - ORDER_NO_MIN + 1
+}))::bigint`;
+
 export const orders = pgTable(
   'orders',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     /**
      * Human-readable order number for SMS, support and admin — a UUID is
-     * unusable with a Persian-speaking customer on the phone. `bigserial` so it
-     * is dense and monotonic; `unique` so it can key a lookup on its own.
+     * unusable with a Persian-speaking customer on the phone. A random six-digit
+     * number, never a count: a serial told every shopper how many orders the
+     * shop had taken, and two of their orders how many sold in between
+     * (Benyamin, 2026-11-01). Orders placed before the change keep their serial
+     * numbers, already sent in SMS. `unique` so it keys a lookup on its own; a
+     * clash with an earlier draw is retried by `OrderDao.create`.
      */
-    orderNo: bigserial('order_no', { mode: 'number' }).notNull().unique(),
+    orderNo: bigint('order_no', { mode: 'number' })
+      .notNull()
+      .unique()
+      .default(sql.raw(ORDER_NO_DEFAULT_SQL)),
     /**
      * The customer. `restrict`: an order is a financial record and outlives any
      * account cleanup — a user with orders cannot be deleted out from under
@@ -114,7 +130,8 @@ export const orders = pgTable(
     recipientName: text('recipient_name').notNull(),
     recipientPhone: text('recipient_phone').notNull(),
     city: text('city').notNull(),
-    postalCode: text('postal_code').notNull(),
+    /** Optional at checkout: null when the shopper left it blank. */
+    postalCode: text('postal_code'),
     addressLine: text('address_line').notNull(),
     /**
      * The client's idempotency key for the checkout attempt that created this
@@ -143,6 +160,15 @@ export const orders = pgTable(
      * with no CHECK of its own.
      */
     customerNote: text('customer_note'),
+    /**
+     * The post's tracking code for the parcel, as the admin typed it when
+     * handing the order to the post — shown to the shopper on their order
+     * page and in the «تحویل پست داده شد» SMS. Written by the same CAS that
+     * moves the order into `shipped`, already normalized by
+     * `trackingCodeSchema`; null for a courier order, for any order not yet
+     * shipped, and for those shipped before the code was asked for.
+     */
+    trackingCode: text('tracking_code'),
     createdAt,
     updatedAt,
   },
@@ -248,7 +274,7 @@ export const payments = pgTable(
     // `authority` unique index that anchors Zarinpal idempotency. COD has no
     // authority, so without this a checkout bug or a double-submit could plant a
     // second COD row, and the order would hold two payments for its one
-    // transfer, both flipped `paid` by `markCodPaid` when it ships. This refuses
+    // transfer, both flipped `paid` when it is confirmed. This refuses
     // the bad write instead. Zarinpal attempts are unconstrained here (an order legitimately
     // retries the gateway), which is why the predicate is `method = 'cod'`.
     // Assumes a COD order only ever holds the single row created at checkout:

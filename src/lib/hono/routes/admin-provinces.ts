@@ -30,8 +30,7 @@ import type { AuthedEnv } from '../middleware/auth';
 import { AdminProvinceSchema, RateUpdateBodySchema } from './shipping';
 
 /** User-facing copy, so Persian. */
-export const PROVINCE_DUPLICATE_MESSAGE =
-  'استانی با این نام قبلاً ثبت شده است.';
+export const PROVINCE_DUPLICATE_MESSAGE = 'استانی با این نام قبلاً ثبت شده است.';
 /** The name belongs to a deactivated province — say so rather than silently reactivating it. */
 export const PROVINCE_INACTIVE_DUPLICATE_MESSAGE =
   'این استان غیرفعال است — فعالش کن';

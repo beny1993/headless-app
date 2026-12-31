@@ -17,7 +17,6 @@ import {
   RECEIPT_READ_ERROR,
   RECEIPT_SIZE_ERROR,
   receiptSchema,
-  receiptsLabel,
   validateReceiptFile,
 } from './receipt';
 
@@ -43,17 +42,6 @@ describe('acceptsReceipts', () => {
     expect(
       acceptsReceipts({ paymentMethod: PAYMENT_METHODS.ZARINPAL, status }),
     ).toBe(false);
-  });
-});
-
-describe('receiptsLabel', () => {
-  it.each([
-    [ORDER_STATUSES.CANCELLED, 'رد شده'],
-    [ORDER_STATUSES.SHIPPED, 'تأیید شد'],
-    [ORDER_STATUSES.DELIVERED, 'تأیید شد'],
-    [ORDER_STATUSES.PROCESSING, 'دریافت شد؛ در حال بررسی'],
-  ] as const)('reads %s receipts as «%s»', (status, label) => {
-    expect(receiptsLabel(status)).toBe(label);
   });
 });
 

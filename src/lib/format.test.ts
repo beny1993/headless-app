@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatJalali,
   formatJalaliDateTime,
+  formatJalaliDayMonth,
   formatJalaliMonth,
   formatJalaliYear,
   formatNumber,
@@ -420,5 +421,22 @@ describe('parseDigits', () => {
     ]) {
       expect(parseDigits(raw)).toBeNaN();
     }
+  });
+});
+
+describe('formatJalaliDayMonth', () => {
+  it('formats a UTC instant as its Tehran day and month, no year', () => {
+    expect(formatJalaliDayMonth(new Date(Date.UTC(2026, 10, 27, 12)))).toBe(
+      '۶ آذر',
+    );
+  });
+
+  it('turns the day at Tehran midnight, not at UTC midnight', () => {
+    expect(formatJalaliDayMonth(new Date(Date.UTC(2026, 11, 3, 20, 29)))).toBe(
+      '۱۲ آذر',
+    );
+    expect(formatJalaliDayMonth(new Date(Date.UTC(2026, 11, 3, 20, 30)))).toBe(
+      '۱۳ آذر',
+    );
   });
 });

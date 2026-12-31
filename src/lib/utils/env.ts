@@ -24,6 +24,16 @@ export enum VARS {
   // production that flips to `smsir` before this template exists keeps signing
   // people in; only the alert fails, loudly.
   APP_CONFIG_SMSIR_ORDER_TEMPLATE_ID = 'APP_CONFIG_SMSIR_ORDER_TEMPLATE_ID',
+  // The shopper's two order SMS (`src/logic/orders/notify-customer.ts`), each
+  // its own panel template. CONFIRMED goes out only when the admin accepts the
+  // order («تأیید پرداخت» on a card-to-card order, a waiting one accepted by
+  // hand, or a Zarinpal order moved `paid → processing`) — never at a receipt
+  // upload or a gateway verify — and its body must contain `#ORDER#`. SHIPPED goes out when
+  // a post order is handed to the post and must contain `#ORDER#` and
+  // `#TRACKING#`. Read only when the provider is `smsir`; while one is unset
+  // that SMS is skipped (one warning per process), nothing else changes.
+  APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID = 'APP_CONFIG_SMSIR_ORDER_CONFIRMED_TEMPLATE_ID',
+  APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID = 'APP_CONFIG_SMSIR_ORDER_SHIPPED_TEMPLATE_ID',
   // `true` echoes the one-time code back in the send-otp response, so the login
   // form can show it on screen. For staging/QA deployments, where the console
   // SMS driver means the code only ever reaches the server log. Anything but

@@ -1,5 +1,5 @@
 import { apiOrderReceiptPath } from '@/lib/constant/paths';
-import type { OrderStatus } from '@/lib/orders/order-status';
+import type { OrderStage } from '@/lib/orders/order-stage';
 import {
   OPENS_IN_NEW_TAB,
   receiptAlt,
@@ -11,28 +11,29 @@ import {
  * order page: the receipts the order holds, as thumbnails through the owner's
  * authenticated route — never a public URL and never `next/image`. Nothing to
  * upload: the checkout's screenshot is the one way a receipt arrives, and an
- * order whose screenshot never did is sorted out through support. The pages
- * render it only when there is a receipt to show. The pill says where the
+ * order whose screenshot never did is sorted out through support. It renders
+ * nothing until there is a receipt to show. The pill says where the
  * receipt stands; what happens next is the page's own copy to say.
  */
 export function ReceiptBox({
   orderId,
-  orderStatus,
+  stage,
   receipts,
   eventPrefix,
 }: {
   orderId: string;
-  orderStatus: OrderStatus;
-  /** Oldest first; `uploadedAt` already formatted by the page (Jalali date and time). */
+  stage: OrderStage;
+  /** Oldest first; `uploadedAt` already formatted by `shopperOrderView` (Jalali date and time). */
   receipts: { id: string; uploadedAt: string }[];
   eventPrefix: 'checkout-result' | 'account-order';
 }) {
+  if (receipts.length === 0) return null;
   return (
     <section className="bg-card border-border mb-7 rounded-2xl border p-5 text-start">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">رسید پرداخت</h2>
         <span className="bg-secondary rounded-full px-2.5 py-1 text-xs font-medium">
-          {receiptsLabel(orderStatus)}
+          {receiptsLabel(stage)}
         </span>
       </div>
 

@@ -1,7 +1,8 @@
 // Persian text as the search index reads it — the one normalization both sides
-// of the search go through: `ProductDao` runs it over a product's title, brand
-// and benefit to fill `products.search_text` on every write, and runs it again
-// over whatever the shopper typed before that term reaches the trigram index.
+// of the search go through: `ProductDao` runs it over a product's title, brand,
+// benefit, other names and variant label to fill `products.search_text` on
+// every write, and runs it again over whatever the shopper typed before that
+// term reaches the trigram index.
 // Normalizing only one of the two would be worse than normalizing neither: the
 // query and the column would disagree about which letters exist.
 //

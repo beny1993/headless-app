@@ -158,6 +158,10 @@ describe('sitemapEntries', () => {
   const entries = sitemapEntries(products, shelves);
   const urls = entries.map((entry) => entry.url);
 
+  it('leaves the sale page out: a week of changing prices, `noindex`', () => {
+    expect(urls).not.toContain(absoluteUrl(PATHS.SALE));
+  });
+
   it('lists the fixed pages, the shelves and the products, each by the URL its canonical names', () => {
     expect(urls).toEqual(
       expect.arrayContaining([

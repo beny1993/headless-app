@@ -26,7 +26,7 @@ export function PhilosophySection({
           {content.eyebrow}
         </p>
         <h2
-          className="mb-4 font-black whitespace-pre-line text-white"
+          className="mb-4 font-semibold whitespace-pre-line text-white"
           style={{ fontSize: 'clamp(1.75rem, 4vw, 2.75rem)', lineHeight: 1.25 }}
         >
           {content.headline}

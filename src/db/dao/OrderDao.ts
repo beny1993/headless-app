@@ -29,11 +29,13 @@ import type { DeliveryMethod } from '@/lib/orders/delivery-method';
 import {
   OPEN_ORDER_STATUSES,
   ORDER_STATUSES,
-  PAYMENT_STATUSES,
   type OrderStatus,
   type PaymentMethod,
 } from '@/lib/orders/order-status';
+import { PAID_PAYMENT_STATUS, type OrderStage } from '@/lib/orders/order-stage';
 import { ADMIN_PAGE_SIZE } from '@/lib/pagination';
+import { ORDER_NO_ATTEMPTS } from '@/lib/orders/order-number';
+import { pgErrorOf } from '@/db/pg-error';
 
 /**
  * One row of a customer's order history — the summary the account orders tab
@@ -46,10 +48,17 @@ export type OrderSummaryRow = {
   orderNo: number;
   status: OrderStatus;
   paymentMethod: PaymentMethod;
+  /** Post or courier: a shipped courier order reads as handed to the courier. */
+  deliveryMethod: DeliveryMethod;
   total: number;
   createdAt: Date;
   /** Distinct line items on the order — the design's «{n} قلم». */
   itemCount: number;
+  /**
+   * A settled payment: what tells a confirmed `processing` order from a
+   * card-to-card one whose receipt the admin has not checked yet.
+   */
+  isPaid: boolean;
 };
 
 /**
@@ -90,8 +99,8 @@ export type ProductSalesRow = {
  * The order statuses that represent a booked sale — the first half of the
  * revenue definition. The second half (an actually-settled payment) is
  * `hasPaidPayment` below; an order counts as revenue only when BOTH hold, so a
- * card-to-card order is excluded until the admin, its receipt checked, ships
- * it (its payment flips then) and a paid order later `cancelled` is excluded
+ * card-to-card order is excluded until the admin, its receipt checked,
+ * confirms the transfer (its payment flips then) and a paid order later `cancelled` is excluded
  * (the money is being refunded). See `revenueSummary`.
  */
 const REVENUE_ORDER_STATUSES: readonly OrderStatus[] = [
@@ -106,9 +115,18 @@ const REVENUE_ORDER_STATUSES: readonly OrderStatus[] = [
  * with interpolated identifiers and a bound status value — not a raw string — so
  * it obeys the DAO's no-raw-SQL rule while expressing what a join cannot without
  * multiplying rows. Used both as the list's `isPaid` flag and as half the revenue
- * predicate.
+ * predicate. Paid is `PAID_PAYMENT_STATUS`, the one definition `orderStage`
+ * reads off the payment rows too.
+ *
+ * Both column references go through nested fragments (`product-sql.ts`'s
+ * `FAMILY_SCOPE` rule): in a select field of a query with no join, drizzle
+ * renders a bare `${orders.id}` as `"id"`, which inside `from payments` binds
+ * to the payment's own id — false for every order, silently.
+ * `lockFacts` is such a query.
  */
-const hasPaidPayment = sql<boolean>`exists (select 1 from ${payments} where ${payments.orderId} = ${orders.id} and ${payments.status} = ${PAYMENT_STATUSES.PAID})`;
+const PAYMENT_OF_THIS_ORDER = sql`${payments.orderId} = ${orders.id}`;
+const PAYMENT_IS_PAID = sql`${payments.status} = ${PAID_PAYMENT_STATUS}`;
+const hasPaidPayment = sql<boolean>`exists (select 1 from ${payments} where ${PAYMENT_OF_THIS_ORDER} and ${PAYMENT_IS_PAID})`;
 
 /**
  * The full revenue predicate: a booked status AND a settled payment. Exported
@@ -130,7 +148,7 @@ export type OrderItemInput = {
 
 /**
  * What a caller supplies to create an order. The database owns `id`, the
- * `order_no` serial and both timestamps; the caller owns every snapshot, because
+ * random `order_no` and both timestamps; the caller owns every snapshot, because
  * snapshotting is the point — the order copies the price, province and code that
  * were true at checkout so no later edit can rewrite it.
  */
@@ -138,6 +156,44 @@ export type OrderInput = Omit<
   NewOrder,
   'id' | 'orderNo' | 'createdAt' | 'updatedAt'
 > & { items: OrderItemInput[] };
+
+/** The unique constraint on `orders.order_no`, as drizzle names it. */
+const ORDER_NO_CONSTRAINT = 'orders_order_no_unique';
+
+/**
+ * Inserts the order row, drawing its random `order_no` again when the draw
+ * clashes with an earlier order's. Each try runs in its own savepoint: a failed
+ * insert aborts the transaction it ran in, and the caller's checkout
+ * transaction (stock already reserved) has to survive the retry. Any other
+ * failure, the idempotency key's included, is thrown as it was.
+ */
+const insertWithFreshOrderNo = async (
+  trx: Tx,
+  order: Omit<OrderInput, 'items'>,
+): Promise<Order> => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await trx.transaction(async (savepoint) => {
+        const [created] = await savepoint
+          .insert(orders)
+          .values(order)
+          .returning();
+        return created;
+      });
+    } catch (error) {
+      const pg = pgErrorOf(error);
+      const clash =
+        pg?.code === '23505' && pg.constraint === ORDER_NO_CONSTRAINT;
+      if (!clash) throw error;
+      if (attempt >= ORDER_NO_ATTEMPTS) {
+        throw new Error(
+          `order_no: ${ORDER_NO_ATTEMPTS} draws in a row were taken; widen ORDER_NO_MIN..ORDER_NO_MAX`,
+          { cause: error },
+        );
+      }
+    }
+  }
+};
 
 export class OrderDao {
   /**
@@ -153,7 +209,7 @@ export class OrderDao {
     tx?: Tx,
   ): Promise<OrderWithItems> {
     const run = async (trx: Tx): Promise<OrderWithItems> => {
-      const [created] = await trx.insert(orders).values(order).returning();
+      const created = await insertWithFreshOrderNo(trx, order);
       const createdItems = await trx
         .insert(orderItems)
         .values(items.map((item) => ({ ...item, orderId: created.id })))
@@ -211,23 +267,27 @@ export class OrderDao {
    * transaction that also performs the transition's side effects, so the status
    * change and the restock / payment flip commit together or not at all.
    *
-   * `cancellationReason`, when given, is written by the same UPDATE — a reason
-   * can never land on an order whose cancel lost the race.
+   * `cancellationReason` and `trackingCode`, when given, are written by the
+   * same UPDATE — a reason or a code can never land on an order whose move
+   * lost the race.
    */
   static async casStatus(
     tx: Tx,
     id: string,
     from: OrderStatus,
     to: OrderStatus,
-    cancellationReason?: string,
+    {
+      cancellationReason,
+      trackingCode,
+    }: { cancellationReason?: string; trackingCode?: string } = {},
   ): Promise<Order | null> {
     const [row] = await tx
       .update(orders)
-      .set(
-        cancellationReason === undefined
-          ? { status: to }
-          : { status: to, cancellationReason },
-      )
+      .set({
+        status: to,
+        ...(cancellationReason === undefined ? {} : { cancellationReason }),
+        ...(trackingCode === undefined ? {} : { trackingCode }),
+      })
       .where(and(eq(orders.id, id), eq(orders.status, from)))
       .returning();
     return row ?? null;
@@ -290,23 +350,38 @@ export class OrderDao {
   }
 
   /**
-   * Lock `userId`'s order for a receipt upload and read what decides it: the
-   * status and the payment method. `null` for an order that does not exist or
-   * is someone else's — the lock is taken only on the uploader's own order.
-   * Concurrent uploads to one order queue here — so only the first can accept
-   * it — and so does an admin's transition (its CAS UPDATE takes the same row
-   * lock). `no key update`: nothing here changes the key, so rows that merely
-   * reference the order are not held up.
+   * What every order-lifecycle command decides on, read under the order's row
+   * lock (`src/logic/orders/lifecycle.ts`): the status; how it travels — a
+   * post order needs a tracking code to ship, a courier one does not; how it
+   * is paid; and whether a payment is settled — a card-to-card order ships
+   * only once the admin has confirmed its transfer. `null` for no such order,
+   * and, given `ownerId`, for someone else's: the lock is then taken only on
+   * the caller's own order.
+   *
+   * `no key update`: nothing here changes the key, so rows that merely
+   * reference the order are not held up. It still queues behind any other
+   * row lock on the order — two receipt uploads, a confirm and a ship, a
+   * shopper's cancel and a payment attempt's `lockStatus` (`for update`) —
+   * so none of them acts on a stale read.
    */
-  static async lockForReceipt(
+  static async lockFacts(
     tx: Tx,
     id: string,
-    userId: string,
-  ): Promise<{ status: OrderStatus; paymentMethod: PaymentMethod } | null> {
+    { ownerId }: { ownerId?: string } = {},
+  ): Promise<OrderStage | null> {
     const [row] = await tx
-      .select({ status: orders.status, paymentMethod: orders.paymentMethod })
+      .select({
+        status: orders.status,
+        deliveryMethod: orders.deliveryMethod,
+        paymentMethod: orders.paymentMethod,
+        isPaid: hasPaidPayment,
+      })
       .from(orders)
-      .where(and(eq(orders.id, id), eq(orders.userId, userId)))
+      .where(
+        ownerId === undefined
+          ? eq(orders.id, id)
+          : and(eq(orders.id, id), eq(orders.userId, ownerId)),
+      )
       .for('no key update');
     return row ?? null;
   }
@@ -390,9 +465,11 @@ export class OrderDao {
         orderNo: orders.orderNo,
         status: orders.status,
         paymentMethod: orders.paymentMethod,
+        deliveryMethod: orders.deliveryMethod,
         total: orders.total,
         createdAt: orders.createdAt,
         itemCount: count(orderItems.id),
+        isPaid: hasPaidPayment,
       })
       .from(orders)
       .leftJoin(orderItems, eq(orderItems.orderId, orders.id))

@@ -64,6 +64,11 @@ setup('a new customer signs in with a phone OTP', async ({ page }) => {
   setup.setTimeout(3 * 60_000);
   const phone = freshPhone();
   await signIn(page, phone, '/account');
+  // Nameless, never named after its number, until its first order: the
+  // heading falls back to «حساب کاربری» (a <p>; the menu's is a link).
+  await expect(
+    page.locator('p').getByText('حساب کاربری', { exact: true }),
+  ).toBeVisible();
   await page.context().storageState({ path: CUSTOMER_STATE });
   // The admin users spec looks this customer up by the number they typed.
   writeFileSync(CUSTOMER_PHONE, phone);
